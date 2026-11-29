@@ -1,0 +1,37 @@
+CÓMO EJECUTAR LA PRÁCTICA 3
+===========================
+
+No despliegue a la vez la parte 1 (LXC, red 10.0.3.0/24) y la parte 2 (que
+también usa 10.0.3.0/24 como RED 3). Elimine también antes la red de la
+práctica 2 (cd parte2 && sudo ./despliegue.py destruir).
+
+
+PARTE 1 - Servidor web en LXC
+-----------------------------
+    cd practica3/parte1-lxc
+    sudo ./desplegar_lxc.sh crear -n 3     tres instancias web1..web3 y balanceador lb
+    sudo ./desplegar_lxc.sh probar
+    sudo ./desplegar_lxc.sh estado         direcciones de acceso desde el anfitrión
+    sudo ./desplegar_lxc.sh destruir
+
+Abra en el navegador del anfitrión  http://<IP de web1>:3000/  o  http://<IP de lb>/
+
+
+PARTE 2 - Red del laboratorio 3103 con Docker (necesita Docker y python3-yaml)
+------------------------------------------------------------------------------
+    cd practica3/parte2-docker
+    sudo ./despliegue.py crear             genera docker-compose.yml, construye y arranca
+    sudo ./despliegue.py probar            plan de pruebas
+    sudo ./despliegue.py logs              datos de FRR guardados por fluentd en logs/frr/
+    sudo ./despliegue.py consola ra        vtysh en un router
+    sudo ./despliegue.py destruir
+
+Servidor web desde el anfitrión:  http://10.100.0.11:3000/
+
+
+PARTE 3 - Kubernetes (minikube)
+-------------------------------
+    cd practica3/parte3-kubernetes
+    ./actividades.sh preparar              instala kubectl y minikube y arranca el clúster
+    PAUSA=1 ./actividades.sh todas         actividades 1 a 5, con pausa tras cada paso
+    ./actividades.sh limpiar

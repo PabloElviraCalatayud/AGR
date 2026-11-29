@@ -1,0 +1,13 @@
+# Actividad 2: pod con la etiqueta app: server (imagen alpine de nginx)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: manual-server
+  labels:
+    app: server
+spec:
+  containers:
+    - name: nginx
+      image: nginx:alpine
+      ports:
+        - containerPort: 80

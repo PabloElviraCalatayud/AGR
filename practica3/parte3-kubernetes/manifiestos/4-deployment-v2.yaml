@@ -1,0 +1,21 @@
+# Actividades 4 y 5: Deployment con 3 réplicas (versión 2: python:3.6-alpine).
+# La anotación change-cause queda en el historial (kubectl rollout history).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  annotations:
+    kubernetes.io/change-cause: "Versión 2: imagen python:3.6-alpine"
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: python:3.6-alpine

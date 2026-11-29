@@ -1,0 +1,66 @@
+# Práctica 3 – Contenedores: LXC, Docker (SDN) y Kubernetes
+
+```
+practica3/
+├── parte1-lxc/
+│   └── desplegar_lxc.sh        Servidor web Node.js en contenedores LXC (+ balanceador)
+├── parte2-docker/
+│   ├── despliegue.py           Genera docker-compose.yml y despliega la red del laboratorio 3103
+│   ├── docker-compose.yml      (generado) 4 routers FRR, servidor web, 4 PC y fluentd
+│   ├── routers/                (generado) frr.conf de cada router, vtysh.conf, arranque.sh
+│   ├── servidor/Dockerfile     (generado) imagen del servidor web
+│   └── fluentd/fluent.conf     (generado) recogida de registros
+├── parte3-kubernetes/
+│   ├── actividades.sh          Ejecuta paso a paso las 5 actividades del enunciado
+│   └── manifiestos/            Pod, ReplicaSet y Deployment (YAML)
+└── doc/
+    ├── entregables/            memoria y cómo ejecutar
+    └── development/            enunciado y capturas
+```
+
+## Parte 1 – LXC
+
+Contenedor Ubuntu 22.04 con Node.js 22 y
+[SSR-master-server](https://github.com/gisai/SSR-master-server) como servicio
+systemd en el puerto 3000. Con `-n N` crea N instancias (`web1`…`webN`) y un
+contenedor `lb` con nginx que reparte las peticiones entre ellas.
+
+```bash
+cd practica3/parte1-lxc
+sudo ./desplegar_lxc.sh crear          # una instancia
+sudo ./desplegar_lxc.sh crear -n 3     # tres instancias y el balanceador
+sudo ./desplegar_lxc.sh probar
+sudo ./desplegar_lxc.sh estado
+sudo ./desplegar_lxc.sh destruir
+```
+
+LXC usa la red 10.0.3.0/24, que coincide con la RED 3 del laboratorio: no
+despliegue a la vez la parte 2 (ni la red de la práctica 2).
+
+## Parte 2 – Red del laboratorio 3103 con Docker
+
+Mismo plan de numeración que la práctica 2. Cada red es una red bridge de
+Docker (`dk-<red>`); los enlaces entre routers son /29 porque Docker reserva una
+dirección de cada red para el puente del anfitrión. El anfitrión es el PC
+Profesor (10.200.0.2) y llega al laboratorio a través de RA. Los registros de
+FRR (y del servidor web) se envían a fluentd y se guardan en `logs/`.
+
+```bash
+cd practica3/parte2-docker
+sudo ./despliegue.py crear             # genera, construye y arranca
+sudo ./despliegue.py probar --informe /tmp/pruebas_docker.txt
+sudo ./despliegue.py logs              # datos de FRR recogidos por fluentd
+sudo ./despliegue.py consola rb        # vtysh en un router
+sudo ./despliegue.py destruir
+```
+
+Requisitos: Docker con el plugin compose y `python3-yaml`.
+
+## Parte 3 – Kubernetes
+
+```bash
+cd practica3/parte3-kubernetes
+./actividades.sh preparar              # kubectl + minikube
+PAUSA=1 ./actividades.sh todas         # las 5 actividades, con pausa para las capturas
+./actividades.sh limpiar
+```

@@ -1,0 +1,21 @@
+# Actividades 4 y 5: Deployment con 3 réplicas (versión 1: nginx:alpine).
+# La anotación change-cause queda en el historial (kubectl rollout history).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  annotations:
+    kubernetes.io/change-cause: "Versión 1: imagen nginx:alpine"
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: nginx:alpine
