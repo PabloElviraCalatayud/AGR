@@ -1,0 +1,351 @@
+# docker-compose.yml - Laboratorio 3103 con Docker
+# Generado por despliegue.py a partir del plan de numeración: no editar a mano.
+name: lab3103
+services:
+  fluentd:
+    image: fluent/fluentd:v1.19-2
+    container_name: fluentd
+    ports:
+    - 127.0.0.1:24224:24224
+    - 127.0.0.1:24224:24224/udp
+    volumes:
+    - ./fluentd/fluent.conf:/fluentd/etc/fluent.conf:ro
+    - ./logs:/fluentd/log
+    restart: unless-stopped
+  ra:
+    container_name: ra
+    hostname: ra
+    networks:
+      srv:
+        ipv4_address: 10.100.0.1
+      ab:
+        ipv4_address: 10.1.0.1
+      prof:
+        ipv4_address: 10.200.0.1
+    restart: unless-stopped
+    image: frrouting/frr:v8.4.1
+    cap_add:
+    - NET_ADMIN
+    - NET_RAW
+    - SYS_ADMIN
+    sysctls:
+      net.ipv4.ip_forward: 1
+      net.ipv4.conf.all.rp_filter: 0
+      net.ipv4.conf.default.rp_filter: 0
+    volumes:
+    - ./routers/ra/frr.conf:/etc/frr/frr.conf
+    - ./routers/vtysh.conf:/etc/frr/vtysh.conf:ro
+    - ./routers/arranque.sh:/arranque.sh:ro
+    entrypoint:
+    - /sbin/tini
+    - --
+    - /bin/sh
+    - /arranque.sh
+    depends_on:
+    - fluentd
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: 127.0.0.1:24224
+        fluentd-async: 'true'
+        tag: frr.ra
+  rb:
+    container_name: rb
+    hostname: rb
+    networks:
+      ab:
+        ipv4_address: 10.1.0.2
+      bc:
+        ipv4_address: 10.2.0.1
+      bd:
+        ipv4_address: 10.3.0.1
+    restart: unless-stopped
+    image: frrouting/frr:v8.4.1
+    cap_add:
+    - NET_ADMIN
+    - NET_RAW
+    - SYS_ADMIN
+    sysctls:
+      net.ipv4.ip_forward: 1
+      net.ipv4.conf.all.rp_filter: 0
+      net.ipv4.conf.default.rp_filter: 0
+    volumes:
+    - ./routers/rb/frr.conf:/etc/frr/frr.conf
+    - ./routers/vtysh.conf:/etc/frr/vtysh.conf:ro
+    - ./routers/arranque.sh:/arranque.sh:ro
+    entrypoint:
+    - /sbin/tini
+    - --
+    - /bin/sh
+    - /arranque.sh
+    depends_on:
+    - fluentd
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: 127.0.0.1:24224
+        fluentd-async: 'true'
+        tag: frr.rb
+  rc:
+    container_name: rc
+    hostname: rc
+    networks:
+      bc:
+        ipv4_address: 10.2.0.2
+      red1:
+        ipv4_address: 10.0.1.1
+      red2:
+        ipv4_address: 10.0.2.1
+    restart: unless-stopped
+    image: frrouting/frr:v8.4.1
+    cap_add:
+    - NET_ADMIN
+    - NET_RAW
+    - SYS_ADMIN
+    sysctls:
+      net.ipv4.ip_forward: 1
+      net.ipv4.conf.all.rp_filter: 0
+      net.ipv4.conf.default.rp_filter: 0
+    volumes:
+    - ./routers/rc/frr.conf:/etc/frr/frr.conf
+    - ./routers/vtysh.conf:/etc/frr/vtysh.conf:ro
+    - ./routers/arranque.sh:/arranque.sh:ro
+    entrypoint:
+    - /sbin/tini
+    - --
+    - /bin/sh
+    - /arranque.sh
+    depends_on:
+    - fluentd
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: 127.0.0.1:24224
+        fluentd-async: 'true'
+        tag: frr.rc
+  rd:
+    container_name: rd
+    hostname: rd
+    networks:
+      bd:
+        ipv4_address: 10.3.0.2
+      red3:
+        ipv4_address: 10.0.3.1
+      red4:
+        ipv4_address: 10.0.4.1
+    restart: unless-stopped
+    image: frrouting/frr:v8.4.1
+    cap_add:
+    - NET_ADMIN
+    - NET_RAW
+    - SYS_ADMIN
+    sysctls:
+      net.ipv4.ip_forward: 1
+      net.ipv4.conf.all.rp_filter: 0
+      net.ipv4.conf.default.rp_filter: 0
+    volumes:
+    - ./routers/rd/frr.conf:/etc/frr/frr.conf
+    - ./routers/vtysh.conf:/etc/frr/vtysh.conf:ro
+    - ./routers/arranque.sh:/arranque.sh:ro
+    entrypoint:
+    - /sbin/tini
+    - --
+    - /bin/sh
+    - /arranque.sh
+    depends_on:
+    - fluentd
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: 127.0.0.1:24224
+        fluentd-async: 'true'
+        tag: frr.rd
+  srv:
+    container_name: srv
+    hostname: srv
+    networks:
+      srv:
+        ipv4_address: 10.100.0.11
+    restart: unless-stopped
+    build: ./servidor
+    image: lab3103-servidor
+    cap_add:
+    - NET_ADMIN
+    environment:
+      PASARELA: 10.100.0.1
+    depends_on:
+    - fluentd
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: 127.0.0.1:24224
+        fluentd-async: 'true'
+        tag: web.srv
+  pc1:
+    container_name: pc1
+    hostname: pc1
+    networks:
+      red1:
+        ipv4_address: 10.0.1.10
+    restart: unless-stopped
+    image: alpine:3.20
+    cap_add:
+    - NET_ADMIN
+    - NET_RAW
+    command:
+    - sh
+    - -c
+    - ip route replace default via 10.0.1.1 && exec sleep infinity
+  pc2:
+    container_name: pc2
+    hostname: pc2
+    networks:
+      red2:
+        ipv4_address: 10.0.2.10
+    restart: unless-stopped
+    image: alpine:3.20
+    cap_add:
+    - NET_ADMIN
+    - NET_RAW
+    command:
+    - sh
+    - -c
+    - ip route replace default via 10.0.2.1 && exec sleep infinity
+  pc3:
+    container_name: pc3
+    hostname: pc3
+    networks:
+      red3:
+        ipv4_address: 10.0.3.10
+    restart: unless-stopped
+    image: alpine:3.20
+    cap_add:
+    - NET_ADMIN
+    - NET_RAW
+    command:
+    - sh
+    - -c
+    - ip route replace default via 10.0.3.1 && exec sleep infinity
+  pc4:
+    container_name: pc4
+    hostname: pc4
+    networks:
+      red4:
+        ipv4_address: 10.0.4.10
+    restart: unless-stopped
+    image: alpine:3.20
+    cap_add:
+    - NET_ADMIN
+    - NET_RAW
+    command:
+    - sh
+    - -c
+    - ip route replace default via 10.0.4.1 && exec sleep infinity
+networks:
+  srv:
+    name: lab3103-srv
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: dk-srv
+      com.docker.network.bridge.inhibit_ipv4: 'true'
+    ipam:
+      config:
+      - subnet: 10.100.0.0/24
+        gateway: 10.100.0.254
+    labels:
+      descripcion: Red de servidores
+  prof:
+    name: lab3103-prof
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: dk-prof
+    ipam:
+      config:
+      - subnet: 10.200.0.0/30
+        gateway: 10.200.0.2
+    labels:
+      descripcion: PC Profesor (anfitrión)
+  ab:
+    name: lab3103-ab
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: dk-ab
+      com.docker.network.bridge.inhibit_ipv4: 'true'
+    ipam:
+      config:
+      - subnet: 10.1.0.0/29
+        gateway: 10.1.0.6
+    labels:
+      descripcion: Enlace RA-RB
+  bc:
+    name: lab3103-bc
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: dk-bc
+      com.docker.network.bridge.inhibit_ipv4: 'true'
+    ipam:
+      config:
+      - subnet: 10.2.0.0/29
+        gateway: 10.2.0.6
+    labels:
+      descripcion: Enlace RB-RC
+  bd:
+    name: lab3103-bd
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: dk-bd
+      com.docker.network.bridge.inhibit_ipv4: 'true'
+    ipam:
+      config:
+      - subnet: 10.3.0.0/29
+        gateway: 10.3.0.6
+    labels:
+      descripcion: Enlace RB-RD
+  red1:
+    name: lab3103-red1
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: dk-red1
+      com.docker.network.bridge.inhibit_ipv4: 'true'
+    ipam:
+      config:
+      - subnet: 10.0.1.0/24
+        gateway: 10.0.1.254
+    labels:
+      descripcion: RED 1
+  red2:
+    name: lab3103-red2
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: dk-red2
+      com.docker.network.bridge.inhibit_ipv4: 'true'
+    ipam:
+      config:
+      - subnet: 10.0.2.0/24
+        gateway: 10.0.2.254
+    labels:
+      descripcion: RED 2
+  red3:
+    name: lab3103-red3
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: dk-red3
+      com.docker.network.bridge.inhibit_ipv4: 'true'
+    ipam:
+      config:
+      - subnet: 10.0.3.0/24
+        gateway: 10.0.3.254
+    labels:
+      descripcion: RED 3
+  red4:
+    name: lab3103-red4
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: dk-red4
+      com.docker.network.bridge.inhibit_ipv4: 'true'
+    ipam:
+      config:
+      - subnet: 10.0.4.0/24
+        gateway: 10.0.4.254
+    labels:
+      descripcion: RED 4
