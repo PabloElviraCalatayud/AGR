@@ -1,0 +1,17 @@
+$ sudo ./despliegue.py logs -n 15        (router RA; el resto es análogo)
+== logs/frr/ra.20261130.log: 17 registros; últimos 15:
+  frr.ra  2026/11/30 16:34:53.978 STATIC: [VTVCM-Y2NW3] Configuration Read in Took: 00:00:00
+  frr.ra  2026/11/30 16:44:04 WATCHFRR: [T83RR-8SM5G] watchfrr 8.4.1_git starting: vty@0
+  frr.ra  2026/11/30 16:44:04 WATCHFRR: [ZCJ3S-SPH5S] zebra state -> down : initial connection attempt failed
+  frr.ra  2026/11/30 16:44:04 WATCHFRR: [ZCJ3S-SPH5S] staticd state -> down : initial connection attempt failed
+  frr.ra  2026/11/30 16:44:04 WATCHFRR: [YFT0P-5Q5YX] Forked background command [pid 19]: /usr/lib/frr/watchfrr.sh restart all
+  frr.ra  /usr/lib/frr/frrcommon.sh: line 211: kill: `': not a pid or valid job spec
+  frr.ra  Cannot stop zebra: pid file not found
+  frr.ra  2026/11/30 16:44:04 ZEBRA: [NNACN-54BDA][EC 4043309110] Disabling MPLS support (no kernel support)
+  frr.ra  2026/11/30 16:44:04.437 ZEBRA: [VTVCM-Y2NW3] Configuration Read in Took: 00:00:00
+  frr.ra  2026/11/30 16:44:04 WATCHFRR: [QDG3Y-BY5TN] zebra state -> up : connect succeeded
+  frr.ra  2026/11/30 16:44:04 WATCHFRR: [QDG3Y-BY5TN] staticd state -> up : connect succeeded
+  frr.ra  2026/11/30 16:44:04 WATCHFRR: [KWE5Q-QNGFC] all daemons up, doing startup-complete notify
+  frr.ra  2026/11/30 16:44:04.442 ZEBRA: [V98V0-MTWPF] client 17 says hello and bids fair to announce only static routes vrf=0
+  frr.ra  2026/11/30 16:44:04.471 ZEBRA: [VTVCM-Y2NW3] Configuration Read in Took: 00:00:00
+  frr.ra  2026/11/30 16:44:04.471 STATIC: [VTVCM-Y2NW3] Configuration Read in Took: 00:00:00

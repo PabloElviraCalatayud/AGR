@@ -18,6 +18,12 @@ ejecutar() { echo -e "\n\033[1;32m\$ $*\033[0m"; "$@"; }
 pausa() { [ -n "${PAUSA:-}" ] && read -rp "   (Intro para seguir) " _; return 0; }
 titulo() { echo -e "\n\033[1;36m===== $* =====\033[0m"; }
 pods_listos() { kubectl wait --for=condition=Ready pod -l "$1" --timeout=180s >/dev/null; }
+error() { echo -e "\033[1;31mERROR:\033[0m $*" >&2; exit 1; }
+
+comprobar_cluster() {
+    kubectl get nodes >/dev/null 2>&1 ||
+        error "no hay clúster de Kubernetes accesible: ejecute antes ./actividades.sh preparar"
+}
 
 preparar() {
     if ! command -v kubectl >/dev/null; then
@@ -30,7 +36,12 @@ preparar() {
     fi
     local extra=()
     [ "$(id -u)" -eq 0 ] && extra=(--force)       # el driver docker no quiere root
-    ejecutar minikube start --driver=docker "${extra[@]}"
+    if [ "$(id -u)" -ne 0 ] && ! docker version >/dev/null 2>&1; then
+        error "su usuario no puede usar Docker (minikube lo necesita). Ejecute:
+    sudo usermod -aG docker \$USER && newgrp docker
+y vuelva a lanzar ./actividades.sh preparar en esa misma terminal"
+    fi
+    ejecutar minikube start --driver=docker "${extra[@]}" || error "minikube no ha arrancado"
     ejecutar kubectl get nodes
 }
 
@@ -127,8 +138,8 @@ limpiar() {
 
 case "${1:-}" in
     preparar) preparar ;;
-    1|2|3|4|5) "actividad$1" ;;
-    todas) for i in 1 2 3 4 5; do "actividad$i"; done ;;
+    1|2|3|4|5) comprobar_cluster; "actividad$1" ;;
+    todas) comprobar_cluster; for i in 1 2 3 4 5; do "actividad$i"; done ;;
     limpiar) limpiar ;;
     *) sed -n '2,13p' "$0"; exit 1 ;;
 esac
