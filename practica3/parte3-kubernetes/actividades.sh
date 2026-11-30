@@ -13,6 +13,7 @@
 # Con PAUSA=1 se detiene tras cada paso (para hacer las capturas).
 set -uo pipefail
 cd "$(dirname "$0")/manifiestos" || exit 1
+export MINIKUBE_IN_STYLE=false       # minikube sin emojis
 
 ejecutar() { echo -e "\n\033[1;32m\$ $*\033[0m"; "$@"; }
 pausa() { [ -n "${PAUSA:-}" ] && read -rp "   (Intro para seguir) " _; return 0; }
@@ -23,6 +24,14 @@ error() { echo -e "\033[1;31mERROR:\033[0m $*" >&2; exit 1; }
 comprobar_cluster() {
     kubectl get nodes >/dev/null 2>&1 ||
         error "no hay clúster de Kubernetes accesible: ejecute antes ./actividades.sh preparar"
+    # recién creado el clúster, el nodo tarda en estar listo y la cuenta de
+    # servicio "default" (necesaria para crear pods) en existir
+    kubectl wait --for=condition=Ready node --all --timeout=300s >/dev/null
+    for _ in $(seq 1 60); do
+        kubectl get serviceaccount default >/dev/null 2>&1 && return 0
+        sleep 2
+    done
+    error "no existe la cuenta de servicio default"
 }
 
 preparar() {
@@ -42,6 +51,7 @@ preparar() {
 y vuelva a lanzar ./actividades.sh preparar en esa misma terminal"
     fi
     ejecutar minikube start --driver=docker "${extra[@]}" || error "minikube no ha arrancado"
+    comprobar_cluster
     ejecutar kubectl get nodes
 }
 
@@ -108,7 +118,8 @@ actividad4() {
     pausa
     ejecutar diff 4-deployment-v1.yaml 4-deployment-v2.yaml
     ejecutar kubectl apply -f 4-deployment-v2.yaml
-    ejecutar kubectl rollout status deployment/web --timeout=45s
+    echo "   (30 s para que arranquen los pods nuevos)"; sleep 30
+    ejecutar kubectl rollout status deployment/web --timeout=5s
     ejecutar kubectl get rs -l app=web
     ejecutar kubectl get pods -l app=web
     echo -e "\n\033[1;32m\$ kubectl describe deployment web | sed -n '/^Events/,\$p'\033[0m"
@@ -120,7 +131,8 @@ actividad5() {
     titulo "5. Actualización a python:3.7-alpine, historial y vuelta a la versión 1"
     ejecutar diff 4-deployment-v2.yaml 5-deployment-v3.yaml
     ejecutar kubectl apply -f 5-deployment-v3.yaml
-    sleep 15
+    echo "   (20 s para que arranquen los pods nuevos)"; sleep 20
+    ejecutar kubectl get pods -l app=web
     ejecutar kubectl rollout history deployment/web
     pausa
     ejecutar kubectl rollout undo deployment/web --to-revision=1

@@ -8,6 +8,9 @@ metadata:
     kubernetes.io/change-cause: "Versión 1: imagen nginx:alpine"
 spec:
   replicas: 3
+  # un pod nuevo sólo cuenta como disponible si sigue listo 10 s: si falla al
+  # arrancar, la actualización se detiene y se conservan las réplicas antiguas
+  minReadySeconds: 10
   selector:
     matchLabels:
       app: web
