@@ -318,8 +318,11 @@ def cmd_generar(args=None):
     logs.chmod(0o777)            # fluentd escribe con su propio usuario
     cabecera = ("# docker-compose.yml - Laboratorio 3103 con Docker\n"
                 "# Generado por despliegue.py a partir del plan de numeración: no editar a mano.\n")
-    COMPOSE.write_text(cabecera + yaml.safe_dump(generar_compose(), sort_keys=False,
-                                                 allow_unicode=True, width=100))
+    class SinAnclas(yaml.SafeDumper):           # sin &id001/*id001 en el fichero
+        def ignore_aliases(self, data):
+            return True
+    COMPOSE.write_text(cabecera + yaml.dump(generar_compose(), Dumper=SinAnclas, sort_keys=False,
+                                            allow_unicode=True, width=100))
     info(f"Generado {COMPOSE.name}: {len(CONTENEDORES) + 1} contenedores y {len(REDES)} redes")
 
 

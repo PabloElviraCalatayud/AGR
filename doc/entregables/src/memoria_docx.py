@@ -502,13 +502,16 @@ def paginas_secciones(pdf, secciones):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--md", default=str(SRC / "memoria.md"))
+    ap.add_argument("--salida", default=str(SALIDA),
+                    help="carpeta de memoria.docx y memoria.pdf (por defecto doc/entregables)")
     ap.add_argument("--sin-pdf", action="store_true", help="sólo el .docx")
     args = ap.parse_args()
 
     ast = json.loads(subprocess.run(
         ["pandoc", args.md, "-t", "json", "--lua-filter", str(SRC / "include.lua")],
         check=True, capture_output=True, text=True, cwd=RAIZ).stdout)
-    docx = SALIDA / "memoria.docx"
+    salida = Path(args.salida)
+    docx = salida / "memoria.docx"
     m = convertir(ast)
     m.doc.save(docx)
     if args.sin_pdf:
@@ -520,7 +523,7 @@ def main():
         paginas = paginas_secciones(pdf_de(docx, tmp), secciones)
     m = convertir(ast, paginas)                  # índice con números de página
     m.doc.save(docx)
-    pdf = pdf_de(docx, SALIDA)
+    pdf = pdf_de(docx, salida)
     print(f"Generados {docx} y {pdf} (índice: {', '.join(paginas)})")
 
 

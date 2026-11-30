@@ -51,7 +51,7 @@ services:
     - --
     - /bin/sh
     - /arranque.sh
-    depends_on: &id001
+    depends_on:
       fluentd:
         condition: service_healthy
     logging:
@@ -89,7 +89,9 @@ services:
     - --
     - /bin/sh
     - /arranque.sh
-    depends_on: *id001
+    depends_on:
+      fluentd:
+        condition: service_healthy
     logging:
       driver: fluentd
       options:
@@ -125,7 +127,9 @@ services:
     - --
     - /bin/sh
     - /arranque.sh
-    depends_on: *id001
+    depends_on:
+      fluentd:
+        condition: service_healthy
     logging:
       driver: fluentd
       options:
@@ -161,7 +165,9 @@ services:
     - --
     - /bin/sh
     - /arranque.sh
-    depends_on: *id001
+    depends_on:
+      fluentd:
+        condition: service_healthy
     logging:
       driver: fluentd
       options:
@@ -181,7 +187,9 @@ services:
     - NET_ADMIN
     environment:
       PASARELA: 10.100.0.1
-    depends_on: *id001
+    depends_on:
+      fluentd:
+        condition: service_healthy
     logging:
       driver: fluentd
       options:
