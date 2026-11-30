@@ -14,7 +14,7 @@ practica3/
 │   ├── actividades.sh          Ejecuta paso a paso las 5 actividades del enunciado
 │   └── manifiestos/            Pod, ReplicaSet y Deployment (YAML)
 └── doc/
-    ├── entregables/            memoria y cómo ejecutar
+    ├── entregables/            memoria (Word y PDF) y cómo ejecutar
     └── development/            enunciado y capturas
 ```
 

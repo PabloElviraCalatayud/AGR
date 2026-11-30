@@ -401,6 +401,12 @@ def convertir(ast, paginas=None):
         if t == "Header":
             nivel, inl = c[0], c[2]
             if nivel == 1:
+                # el párrafo vacío final de la sección anterior podría caer solo en
+                # una página nueva y, con el salto de página del título, dejarla en blanco
+                previo = m.sect.getprevious()
+                if (previo is not None and previo.tag == qn("w:p")
+                        and not previo.findall(".//" + qn("w:r"))):
+                    m.body.remove(previo)
                 m.p(m.inlines(inl, MARC, b=True, sz=24), estilo="Title", salto=True,
                     num=1, ind='<w:ind w:left="720" w:hanging="360"/>', fuente=MARC,
                     marca=rpr(MARC, b=True, sz=24))

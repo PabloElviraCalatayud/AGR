@@ -46,4 +46,7 @@ done
 # (requiere python3-docx, python3-pil y LibreOffice)
 echo ">>> memoria.md -> memoria.docx y memoria.pdf"
 python3 "$SRC/memoria_docx.py"
+echo ">>> practica3/doc/entregables/src/memoria.md -> memoria.docx y memoria.pdf"
+python3 "$SRC/memoria_docx.py" --md "$DIR/../practica3/doc/entregables/src/memoria.md" \
+    --salida "$DIR/../practica3/doc/entregables"
 echo "PDF generados en $OUT"
