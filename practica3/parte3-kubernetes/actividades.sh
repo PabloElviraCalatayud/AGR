@@ -15,7 +15,7 @@ set -uo pipefail
 cd "$(dirname "$0")/manifiestos" || exit 1
 export MINIKUBE_IN_STYLE=false       # minikube sin emojis
 
-ejecutar() { echo -e "\n\033[1;32m\$ $*\033[0m"; "$@"; }
+ejecutar() { printf '\n\033[1;32m$ %s\033[0m\n' "$*"; "$@"; }
 pausa() { [ -n "${PAUSA:-}" ] && read -rp "   (Intro para seguir) " _; return 0; }
 titulo() { echo -e "\n\033[1;36m===== $* =====\033[0m"; }
 pods_listos() { kubectl wait --for=condition=Ready pod -l "$1" --timeout=180s >/dev/null; }

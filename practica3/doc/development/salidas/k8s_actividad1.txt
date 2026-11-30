@@ -1,0 +1,18 @@
+$ PAUSA=1 ./actividades.sh 1
+
+===== 1. Pod nginx (alpine) desde la línea de comandos y port forwarding =====
+
+$ kubectl run nginx-pod --image=nginx:alpine --port=80
+pod/nginx-pod created
+
+$ kubectl wait --for=condition=Ready pod/nginx-pod --timeout=180s
+pod/nginx-pod condition met
+
+$ kubectl get pod nginx-pod -o wide
+NAME        READY   STATUS    RESTARTS   AGE   IP            NODE       NOMINATED NODE   READINESS GATES
+nginx-pod   1/1     Running   0          0s    10.244.0.18   minikube   <none>           <none>
+
+$ kubectl port-forward pod/nginx-pod 8080:80 &
+
+$ curl -s http://localhost:8080 | grep -i title
+<title>Welcome to nginx!</title>
