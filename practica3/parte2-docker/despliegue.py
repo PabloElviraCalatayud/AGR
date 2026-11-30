@@ -233,9 +233,15 @@ def generar_compose():
             "ports": ["127.0.0.1:24224:24224", "127.0.0.1:24224:24224/udp"],
             "volumes": ["./fluentd/fluent.conf:/fluentd/etc/fluent.conf:ro",
                         "./logs:/fluentd/log"],
+            # sano cuando acepta conexiones: los routers no arrancan antes, para
+            # que no se pierdan sus primeros registros
+            "healthcheck": {"test": ["CMD", "ruby", "-rsocket", "-e",
+                                     "TCPSocket.new('127.0.0.1', 24224).close"],
+                            "interval": "2s", "timeout": "2s", "retries": 30},
             "restart": "unless-stopped",
         }
     }
+    espera_fluentd = {"fluentd": {"condition": "service_healthy"}}
     for nombre, (rol, ips, extra) in CONTENEDORES.items():
         redes = {red: {"ipv4_address": ip} for red, ip in ips.items()}
         s = {"container_name": nombre, "hostname": nombre, "networks": redes,
@@ -251,7 +257,7 @@ def generar_compose():
                             "./routers/vtysh.conf:/etc/frr/vtysh.conf:ro",
                             "./routers/arranque.sh:/arranque.sh:ro"],
                 "entrypoint": ["/sbin/tini", "--", "/bin/sh", "/arranque.sh"],
-                "depends_on": ["fluentd"],
+                "depends_on": espera_fluentd,
                 "logging": logging_fluentd(f"frr.{nombre}"),
             })
         elif rol == "servidor":
@@ -260,7 +266,7 @@ def generar_compose():
                 "image": IMG_SERVIDOR,
                 "cap_add": ["NET_ADMIN"],
                 "environment": {"PASARELA": extra},
-                "depends_on": ["fluentd"],
+                "depends_on": espera_fluentd,
                 "logging": logging_fluentd(f"web.{nombre}"),
             })
         else:   # PC: alpine (busybox trae ip, ping, traceroute y wget)
