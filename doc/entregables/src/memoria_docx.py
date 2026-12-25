@@ -9,12 +9,14 @@ memoria de referencia: plantilla_memoria.docx aporta los estilos, las fuentes
 Fuente: memoria.md (Markdown de pandoc). Correspondencia de elementos:
   YAML titulo / subtitulo / subtitulo2 / participantes   portada
   # Sección                     título numerado (1., 2., ...) en página nueva
+  # Sección {.continua}         ídem, a continuación de la sección anterior
   ## Apartado                   apartado numerado (1., 2., ...) en Lora
   ### Punto                     punto con letra (a., b., ...) en Marcellus
   párrafo                       Lora 11 justificado + línea en blanco
   lista de viñetas              líneas con sangría de primera línea (sin viñeta)
   ```{titulo="f"} ... ```       cuadro de código (Courier New 10) con título
   ```{include="ruta"} ```       ídem con el contenido del fichero (include.lua)
+  ```{include="ruta" desde="patrón" antes="patrón"} ```   sólo un extracto
   ![](imagen){width="60%"}      imagen centrada (por defecto, todo el ancho)
   tabla                         tabla con bordes negros en Lora 10
 
@@ -407,7 +409,9 @@ def convertir(ast, paginas=None):
                 if (previo is not None and previo.tag == qn("w:p")
                         and not previo.findall(".//" + qn("w:r"))):
                     m.body.remove(previo)
-                m.p(m.inlines(inl, MARC, b=True, sz=24), estilo="Title", salto=True,
+                # «# Título {.continua}»: la sección sigue en la misma página
+                m.p(m.inlines(inl, MARC, b=True, sz=24), estilo="Title",
+                    salto="continua" not in c[1][1],
                     num=1, ind='<w:ind w:left="720" w:hanging="360"/>', fuente=MARC,
                     marca=rpr(MARC, b=True, sz=24))
                 lista_apartados = m.nueva_lista(2)
@@ -494,11 +498,10 @@ def paginas_secciones(pdf, secciones):
     paginas, desde = [], 2
     for n, titulo in enumerate(secciones, 1):
         patron = re.compile(rf"^\s*{n}\.\s*{re.escape(titulo[:30])}", re.M)
-        for k in range(desde, len(texto)):
-            primeras = "\n".join(l for l in texto[k].splitlines() if l.strip())[:300]
-            if patron.search(primeras):
+        for k in range(desde, len(texto)):       # {.continua}: en cualquier parte
+            if patron.search(texto[k]):          # de la página, no sólo al principio
                 paginas.append(str(k))           # k = índice 0 → pie = k
-                desde = k + 1
+                desde = k
                 break
         else:
             raise SystemExit(f"No encuentro la sección «{titulo}» en el PDF")
