@@ -1,5 +1,10 @@
 # Práctica 3 – Contenedores: LXC, Docker (SDN) y Kubernetes
 
+La memoria está en `doc/entregables/memoria.pdf`. El documento
+`doc/entregables/explicacion_detallada.pdf` explica con detalle cada parte:
+los conceptos, cada bloque de los scripts, los ficheros generados, las
+pruebas y los problemas encontrados.
+
 ```
 practica3/
 ├── parte1-lxc/
@@ -14,7 +19,7 @@ practica3/
 │   ├── actividades.sh          Ejecuta paso a paso las 5 actividades del enunciado
 │   └── manifiestos/            Pod, ReplicaSet y Deployment (YAML)
 └── doc/
-    ├── entregables/            memoria (Word y PDF) y cómo ejecutar
+    ├── entregables/            memoria (Word y PDF), explicación detallada (PDF) y cómo ejecutar
     └── development/            enunciado y capturas
 ```
 
