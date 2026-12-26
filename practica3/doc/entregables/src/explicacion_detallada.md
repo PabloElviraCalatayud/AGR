@@ -21,7 +21,9 @@ complementa: explica **todo** con detalle.
 - Qué problemas aparecieron durante el desarrollo y cómo se resolvieron.
 
 Está ordenado como la práctica: primero LXC, después la red con Docker y por
-último Kubernetes. Cada parte se puede leer por separado.
+último Kubernetes. Cada parte se puede leer por separado. Para repetir la
+práctica a mano, orden a orden y con las capturas de cada paso, está la
+`guia_paso_a_paso.pdf`, que remite a los apartados de este documento.
 
 ## 0.1 Convenciones
 
@@ -31,7 +33,7 @@ Está ordenado como la práctica: primero LXC, después la red con Docker y por
 | `$ sudo orden` | En el anfitrión, como root |
 | `root@web1:/#` | **Dentro** de un contenedor LXC (con `lxc-attach`) |
 | `/ #` | Dentro de un contenedor Docker (con `docker exec -it <c> sh`) |
-| `RB#` | Dentro de `vtysh`, la consola de FRR de un router |
+| `rb#` | Dentro de `vtysh`, la consola de FRR de un router |
 
 En los bloques de código, `...` indica que se ha omitido parte de la salida.
 Todas las salidas que se muestran son reales, de nuestras ejecuciones; cuando
@@ -57,7 +59,7 @@ practica3/
 │   ├── actividades.sh            parte 3: ejecuta paso a paso las 5 actividades
 │   └── manifiestos/              Pod, ReplicaSet y Deployment en YAML
 └── doc/
-    ├── entregables/              memoria (Word y PDF), este documento, cómo ejecutar
+    ├── entregables/              memoria (Word y PDF), este documento, guía paso a paso, cómo ejecutar
     │   └── src/                  fuentes Markdown e imágenes
     └── development/              enunciado, capturas y salidas de las pruebas
 ```
@@ -1234,7 +1236,7 @@ line vty
 |---|---|
 | `!` | Comentario |
 | `frr defaults traditional` | Valores por defecto «tradicionales», los de un router clásico |
-| `hostname RB` | Nombre que aparece en el prompt de `vtysh` (`RB#`) |
+| `hostname RB` | Nombre del router. En la práctica no tiene efecto: FRR usa el nombre del contenedor, que pone Docker (`hostname: rb`), y el prompt de `vtysh` es `rb#` |
 | `service integrated-vtysh-config` | Toda la configuración está en este único fichero, y no en uno por demonio |
 | `log file /var/log/frr/frr.log informational` | Los demonios escriben su registro en ese fichero, con nivel *informational* o más grave |
 | `log timestamp precision 3` | Marca de tiempo con milisegundos |
@@ -2611,7 +2613,8 @@ $ minikube stop  /  minikube delete                # parar / borrar el clúster
 # 6. Cómo reproducir toda la práctica
 
 Orden recomendado. Cada parte se destruye antes de pasar a la siguiente,
-porque LXC y la RED 3 de Docker usan la misma subred:
+porque LXC y la RED 3 de Docker usan la misma subred. Para hacerlo a mano, sin
+los scripts, se sigue `guia_paso_a_paso.pdf`.
 
 ```
 # Requisitos (una vez)
@@ -2656,7 +2659,7 @@ $ minikube delete                       # opcional: borra el clúster
 
 ## 6.2 Cómo se generan los documentos
 
-La memoria y este documento se escriben en Markdown, en
+La memoria, este documento y la guía paso a paso se escriben en Markdown, en
 `practica3/doc/entregables/src/`:
 
 - **La memoria** se genera en Word con el formato de la memoria de
@@ -2665,8 +2668,9 @@ La memoria y este documento se escriben en Markdown, en
   obtiene de ese Word con LibreOffice. Los listados de los scripts se insertan
   desde los ficheros reales del repositorio (filtro `include.lua`), así que la
   memoria siempre muestra el código entregado.
-- **Este documento** se convierte con pandoc a HTML y se imprime en PDF con
-  Chromium, con la misma hoja de estilo que la guía de la práctica 2.
+- **Este documento y la guía paso a paso** se convierten con pandoc a HTML y
+  se imprimen en PDF con Chromium, con la misma hoja de estilo que la guía de
+  la práctica 2.
 
 `doc/build_pdf.sh` lo regenera todo.
 

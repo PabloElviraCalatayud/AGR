@@ -2,6 +2,8 @@ CÓMO EJECUTAR LA PRÁCTICA 3
 ===========================
 
 La explicación completa de cada parte está en explicacion_detallada.pdf.
+Para hacerla a mano, paso a paso y con las capturas de cada paso, siga
+guia_paso_a_paso.pdf.
 
 No despliegue a la vez la parte 1 (LXC, red 10.0.3.0/24) y la parte 2 (que
 también usa 10.0.3.0/24 como RED 3). Elimine también antes la red de la
