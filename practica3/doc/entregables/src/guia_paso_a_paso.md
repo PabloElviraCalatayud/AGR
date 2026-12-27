@@ -196,6 +196,24 @@ no están ya.
 **Si falla:** `No chain/target/match by that name` quiere decir que Docker no
 está en marcha. En ese caso no hace falta ninguna regla.
 
+**Si no aparece la ruta de `lxcbr0`** (`ip route | grep 10.0.3.0` no muestra
+nada, ni siquiera después de arrancar el contenedor en el paso 1.3): en algunos
+equipos NetworkManager adopta el puente (`nmcli device status` lo muestra como
+`connected (externally)`) y la ruta desaparece. El contenedor recibe dirección,
+pero el anfitrión le enviaría los paquetes por su router de casa
+(`ip route get 10.0.3.50` dice `via ... dev enp...`). Se le dice a
+NetworkManager que no gestione las interfaces de LXC y se repone la ruta:
+
+```{.bash .lxc}
+printf '[keyfile]\nunmanaged-devices=interface-name:lxcbr0;interface-name:veth*\n' | sudo tee /etc/NetworkManager/conf.d/lxc.conf
+sudo systemctl reload NetworkManager
+sudo ip route add 10.0.3.0/24 dev lxcbr0 proto kernel scope link src 10.0.3.1
+ip route get 10.0.3.50
+```
+
+Ahora `ip route get` debe decir `dev lxcbr0`. El fichero de configuración se
+conserva al reiniciar.
+
 ## 1.3 Crear y arrancar el contenedor
 
 > **Lee antes:** §3.3.4.
@@ -2162,6 +2180,7 @@ Todas van en `practica3/doc/development/capturas/manual/`.
 |---|---|---|
 | `zsh: command not found: $` | Se ha copiado el prompt de una salida esperada | Copie sólo las órdenes de los recuadros azules |
 | `zsh: no matches found: ...` | Un argumento con `[ ]`, `*` o `?` sin comillas | Mantenga las comillas de la guía |
+| `ip route \| grep 10.0.3.0` no muestra nada; el anfitrión no llega a los contenedores LXC | NetworkManager ha adoptado `lxcbr0` | Paso 1.2: marcar `lxcbr0` y `veth*` como no gestionadas y reponer la ruta |
 | `permission denied while trying to connect to the Docker daemon socket` | Su usuario no está en el grupo `docker` | `sudo usermod -aG docker $USER` y volver a iniciar la sesión |
 | `Pool overlaps with other one on this address space` | Ya existe una red de Docker con esas direcciones | `docker network ls` y `docker network rm` |
 | `Conflict. The container name ... is already in use` | Queda un contenedor de una prueba anterior | `docker rm -f` con su nombre |
