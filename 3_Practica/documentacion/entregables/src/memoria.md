@@ -51,8 +51,8 @@ cada contenedor e instalan en él el servidor:
 
 El script automatiza todo el despliegue:
 
-- Preparación del anfitrión: instala LXC si hace falta y arranca su red (`lxcbr0`, 10.0.3.0/24). Como Docker deja en DROP el reenvío del cortafuegos, añade reglas en la cadena `DOCKER-USER` para que los contenedores tengan salida a Internet, y comprueba que no esté desplegada la RED 3 del laboratorio, que usa la misma subred.
-- Creación: cada contenedor se crea con `lxc-create -t download` desde la imagen de Ubuntu 22.04 y se arranca con `lxc-start`; el script espera a que tenga dirección IP y DNS.
+- Preparación del anfitrión: instala LXC si hace falta y arranca su red (`lxcbr0`, 10.0.3.0/24). Si NetworkManager ha adoptado el puente y le ha quitado su ruta, lo deja sin gestionar y repone la ruta. Como Docker deja en DROP el reenvío del cortafuegos, instala un servicio systemd que añade en cada arranque reglas en la cadena `DOCKER-USER`, para que los contenedores tengan salida a Internet, y comprueba que no esté desplegada la RED 3 del laboratorio, que usa la misma subred.
+- Creación: cada contenedor se crea con `lxc-create -t download` desde la imagen de Ubuntu 22.04, con arranque automático junto al anfitrión (`lxc.start.auto`), y se arranca con `lxc-start`; el script espera a que tenga dirección IP y DNS.
 - Instalación: la función `dentro` ejecuta los comandos en el contenedor con `lxc-attach`. Instala Node.js 22, clona el servidor, instala sus dependencias y lo deja como servicio systemd (`ssr-server`) con un usuario sin privilegios. Se lanza con `node app.js`, porque `npm start` necesita `nodemon`, que no está entre sus dependencias, y abre dos veces el puerto 3000 (`EADDRINUSE`).
 - Varias instancias: `crear -n N` crea los contenedores `web1` a `webN` y un contenedor `lb` con nginx, que reparte las peticiones e indica en la cabecera `X-Instancia` qué instancia ha respondido.
 - Pruebas: `probar` comprueba que cada instancia está activa, responde dentro del contenedor y desde el anfitrión y guarda datos (`/record`), y muestra el reparto del balanceador.
@@ -97,13 +97,16 @@ en las demás se le quita y el anfitrión llega al laboratorio a través de RA:
 
 ## Tablas de enrutamiento
 
-Como en la práctica 2, los routers de los extremos sólo necesitan una ruta por
-defecto hacia RB, el único que conoce las redes de cada rama. Bastan 8 rutas
-estáticas en FRR [5]:
+Como en la práctica 2, RC y RD sólo necesitan una ruta por defecto hacia RB,
+el único que conoce las redes de cada rama, y RB tiene la suya hacia RA. RA, en
+cambio, tiene rutas concretas hacia RB y ninguna por defecto: si la tuviera
+hacia RB, un destino de fuera del laboratorio iría y vendría entre RA y RB
+hasta agotar el TTL. Son 13 rutas estáticas en FRR [5]:
 
 | Router | Destino | Siguiente salto |
 |---|---|---|
-| RA | 0.0.0.0/0 | 10.1.0.2 (RB) |
+| RA | 10.0.1.0/24 a 10.0.4.0/24 | 10.1.0.2 (RB) |
+| RA | 10.2.0.0/29 y 10.3.0.0/29 | 10.1.0.2 (RB) |
 | RB | 10.0.1.0/24 y 10.0.2.0/24 | 10.2.0.2 (RC) |
 | RB | 10.0.3.0/24 y 10.0.4.0/24 | 10.3.0.2 (RD) |
 | RB | 0.0.0.0/0 | 10.1.0.1 (RA) |
@@ -131,6 +134,7 @@ red es de tipo `bridge`, con su subred, el nombre de su puente y la dirección
 reservada para el anfitrión. Además:
 
 - La orden `generar` escribe también el `frr.conf` de cada router, con sus rutas estáticas, y la configuración de fluentd.
+- Docker 28 y posteriores descartan los paquetes dirigidos a un contenedor que no llegan por la red de ese contenedor, que son justo los que reenvían los routers (por ejemplo, un ping de RA a 10.2.0.1, la dirección de RB en el enlace con RC). Por eso las redes del laboratorio desactivan esa protección (`gateway_mode_ipv4: nat-unprotected`).
 - El script de arranque de los routers quita la ruta por defecto que pone Docker, arranca FRR (zebra y staticd), aplica `frr.conf` con `vtysh -b` y vuelca el registro de FRR a la salida estándar.
 - La imagen del servidor se construye desde `node:22-alpine` con SSR-master-server. Los PCs usan `alpine`, cuyo busybox ya incluye `ip`, `ping`, `traceroute` y `wget`. Al arrancar, ambos ponen su ruta por defecto hacia su router.
 - El script da al anfitrión rutas hacia el laboratorio a través de RA, después de comprobar que su dirección no esté ya en uso, por ejemplo por la red de la práctica 2.
@@ -158,12 +162,13 @@ sudo ./despliegue.py probar --informe /tmp/pruebas_docker.txt
 sudo ./despliegue.py logs
 ```
 
-El plan de pruebas comprueba la conectividad global en cinco bloques: el ping
+El plan de pruebas comprueba la conectividad global en seis bloques: el ping
 del anfitrión a todas las direcciones de los contenedores y su acceso al
 servidor web, el `traceroute` a cada PC, el ping a las 18 direcciones de la red
-y el acceso web desde cada contenedor, las tablas de FRR de los routers y los
-datos guardados por fluentd. El resultado son 40 pruebas correctas de 40
-(izquierda), y el anfitrión accede al servidor web en
+y el acceso web desde cada contenedor, un `traceroute` a un destino de fuera
+del laboratorio (RA debe responder que es inalcanzable, sin bucles), las tablas
+de FRR de los routers y los datos guardados por fluentd. El resultado son 41
+pruebas correctas de 41 (izquierda), y el anfitrión accede al servidor web en
 `http://10.100.0.11:3000/` atravesando RA (derecha):
 
 ![](3_Practica/documentacion/capturas_memoria/docker_crear_probar.png){width="46%"} ![](3_Practica/2_Parte/documentacion/capturas/docker_web.png){width="52%"}
@@ -288,35 +293,44 @@ pod nuevo sólo cuenta como disponible si sigue listo 10 segundos:
 ![](3_Practica/documentacion/capturas_memoria/k8s_4_deployment.png){width="90%"}
 
 Para actualizarlo modificamos el manifiesto: cambiamos la imagen a
-`python:3.6-alpine` y la anotación, y lo aplicamos con `kubectl apply`:
+`python:3.6-alpine` y la anotación. La imagen de Python sólo trae el
+intérprete, que sin terminal termina nada más arrancar, así que un pod con esa
+imagen nunca llegaría a estar disponible y la actualización se quedaría
+detenida. Por eso el contenedor lanza el servidor web de la biblioteca estándar
+de Python en el puerto 80, el mismo que nginx:
+
+```{include="3_Practica/3_Parte/codigo/manifiestos/4-deployment-v2.yaml" desde="^      containers:"}
+```
+
+Lo aplicamos con `kubectl apply` y seguimos la actualización con `kubectl
+rollout status`. Los eventos del Deployment muestran cómo se realiza: crea un
+ReplicaSet nuevo y, de pod en pod, lo escala de 0 a 3 mientras reduce el
+antiguo de 3 a 0. Cada pod de nginx sólo se retira cuando el pod de Python que
+lo sustituye lleva 10 segundos disponible, de modo que siempre hay 3 réplicas
+dando servicio. Los registros (`kubectl logs deployment/web`) confirman que
+Python sirve en el puerto 80:
 
 ![](3_Practica/documentacion/capturas_memoria/k8s_4_actualizacion.png){width="90%"}
 
-Los eventos muestran cómo se realiza la actualización: el Deployment crea un
-ReplicaSet nuevo y lo escala de 0 a 1 pod, mientras el antiguo sigue con 3. El
-pod nuevo termina nada más arrancar (`Completed`), porque la imagen de Python
-no tiene ningún servicio que mantener en marcha, así que nunca llega a estar
-disponible. Como el Deployment sólo retira réplicas antiguas cuando las nuevas
-están disponibles, la actualización se detiene (`rollout status` no termina) y
-las 3 réplicas de nginx siguen dando servicio.
-
 ## De nuevo, actualice el manifiesto YAML pasando ahora a una imagen ‘alpine’ de python 3.7. Compruebe ahora que todas las versiones están correctamente anotadas en el historial de versiones y despliegue de nuevo la primera versión del deployment, sin modificar el manifiesto YAML.
 
-Aplicamos el manifiesto con la imagen `python:3.7-alpine` y su anotación.
-`kubectl rollout history` muestra las tres versiones con su anotación:
+Aplicamos el manifiesto con la imagen `python:3.7-alpine` y su anotación, y
+el Deployment sustituye de la misma forma los 3 pods de Python 3.6 por otros de
+Python 3.7. `kubectl rollout history` muestra las tres versiones con su
+anotación:
 
 ![](3_Practica/documentacion/capturas_memoria/k8s_5_historial.png){width="90%"}
 
 Para volver a la primera versión sin modificar el manifiesto usamos `kubectl
-rollout undo deployment/web --to-revision=1`: el Deployment retira el pod de
-Python y quedan las 3 réplicas de nginx. En el historial, la revisión 1 pasa a
+rollout undo deployment/web --to-revision=1`: el Deployment vuelve a escalar
+el ReplicaSet de nginx y retira los pods de Python hasta quedar las 3 réplicas
+de nginx. En el historial, la revisión 1 pasa a
 ser la 4, y kubectl avisa de que el manifiesto aplicado ya no coincide:
 
 ![](3_Practica/documentacion/capturas_memoria/k8s_5_rollback.png){width="90%"}
 
 Esto demuestra que el Deployment es superior al ReplicaSet: actualiza los pods
-de forma progresiva, mantiene el servicio si la nueva versión falla y permite
-volver atrás.
+de forma progresiva sin cortar el servicio y permite volver atrás.
 
 # Anexo {.continua}
 

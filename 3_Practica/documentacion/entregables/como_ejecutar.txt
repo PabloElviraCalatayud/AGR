@@ -6,8 +6,10 @@ Para hacerla a mano, paso a paso y con las capturas de cada paso, siga
 guia_paso_a_paso.pdf.
 
 No despliegue a la vez la parte 1 (LXC, red 10.0.3.0/24) y la parte 2 (que
-también usa 10.0.3.0/24 como RED 3). Elimine también antes la red de la
-práctica 2 (cd parte2 && sudo ./despliegue.py destruir).
+también usa 10.0.3.0/24 como RED 3): antes de la parte 2, destruya los
+contenedores LXC y pare su red (sudo systemctl stop lxc-net). Elimine también
+antes la red de la práctica 2:
+    cd 2_Practica/2_Parte/codigo && sudo ./despliegue.py destruir
 
 
 PARTE 1 - Servidor web en LXC
@@ -18,6 +20,10 @@ PARTE 1 - Servidor web en LXC
     sudo ./desplegar_lxc.sh estado         direcciones de acceso desde el anfitrión
     sudo ./desplegar_lxc.sh destruir
 
+Los contenedores arrancan solos al reiniciar el PC (lxc.start.auto) y las
+reglas del cortafuegos para lxcbr0 se reponen con la unidad de systemd
+lxc-docker-user.service, que destruir también elimina.
+
 Abra en el navegador del anfitrión  http://<IP de web1>:3000/  o  http://<IP de lb>/
 
 
@@ -25,7 +31,7 @@ PARTE 2 - Red del laboratorio 3103 con Docker (necesita Docker y python3-yaml)
 ------------------------------------------------------------------------------
     cd 3_Practica/2_Parte/codigo
     sudo ./despliegue.py crear             genera docker-compose.yml, construye y arranca
-    sudo ./despliegue.py probar            plan de pruebas
+    sudo ./despliegue.py probar            plan de pruebas (41 pruebas)
     sudo ./despliegue.py logs              datos de FRR guardados por fluentd en logs/frr/
     sudo ./despliegue.py consola ra        vtysh en un router
     sudo ./despliegue.py destruir

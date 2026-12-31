@@ -187,9 +187,34 @@ Chain DOCKER-USER (1 references)
 ```
 
 `-I` inserta la regla al principio de la cadena; `-i` y `-o` son la interfaz de
-entrada y la de salida. Estas reglas se pierden al reiniciar el PC: por eso el
-script las vuelve a poner cada vez, después de comprobar con `iptables -C` que
-no están ya.
+entrada y la de salida. Estas reglas se pierden al reiniciar el PC. Para que
+vuelvan solas en cada arranque, el script crea una unidad de systemd que las
+pone después de arrancar Docker y la red de LXC. A mano es lo mismo:
+
+```{.bash .lxc}
+sudo tee /etc/systemd/system/lxc-docker-user.service >/dev/null <<'FIN'
+[Unit]
+Description=Permite el tráfico de lxcbr0 en el cortafuegos de Docker
+After=docker.service lxc-net.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for s in -i -o; do iptables -C DOCKER-USER $$s lxcbr0 -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER $$s lxcbr0 -j ACCEPT; done'
+
+[Install]
+WantedBy=multi-user.target
+FIN
+sudo systemctl daemon-reload
+sudo systemctl enable --now lxc-docker-user.service
+sudo iptables -L DOCKER-USER -n -v
+```
+
+`iptables -C` comprueba si la regla ya existe, para no duplicarla. En una
+unidad de systemd, `$` tiene un significado propio, así que la variable del
+bucle se escribe `$$s`; el `'FIN'` entre comillas evita que la shell la
+sustituya al escribir el fichero. Las reglas siguen siendo dos, aunque ya
+estuvieran puestas.
 
 ::: captura
 **Captura `m1_02_docker_user.png`:** las reglas de la cadena `DOCKER-USER`.
@@ -260,7 +285,19 @@ web1 RUNNING 0         -      10.0.3.126 -    false
 ```
 
 Si la columna `IPV4` sale vacía, espere unos segundos y repita `lxc-ls -f`: el
-contenedor todavía está pidiendo dirección por DHCP. Para ver cómo se conecta a
+contenedor todavía está pidiendo dirección por DHCP.
+
+La columna `AUTOSTART` vale 0: al reiniciar el PC, el contenedor se queda
+parado. Para que arranque solo, como hace el script, se añade una línea a su
+configuración:
+
+```{.bash .lxc}
+echo "lxc.start.auto = 1" | sudo tee -a /var/lib/lxc/web1/config
+sudo lxc-ls -f
+```
+
+Ahora `AUTOSTART` vale 1, y el servicio `lxc` del anfitrión lo arrancará en
+cada inicio. Para ver cómo se conecta a
 la red:
 
 ```{.bash .lxc}
@@ -277,7 +314,10 @@ interfaz `eth0` del contenedor es un extremo de un par veth, cuyo otro extremo
 :::
 
 **Si falla:** si el contenedor no arranca, `sudo lxc-start -n web1 -l DEBUG -o
-/tmp/web1.log` deja en ese fichero el detalle del error.
+/tmp/web1.log` deja en ese fichero el detalle del error. Si más adelante
+`lxc-attach` dice `Failed to get init pid`, el contenedor está parado (por
+ejemplo, después de reiniciar el PC sin `lxc.start.auto`): se arranca con
+`sudo lxc-start -n web1`.
 
 ## 1.4 Entrar en el contenedor
 
@@ -644,8 +684,8 @@ sudo ./desplegar_lxc.sh probar
 
 | Función del script | Paso de esta guía |
 |---|---|
-| `preparar_anfitrion` | 1.1 y 1.2 |
-| `crear_contenedor` y `esperar_red` | 1.3 |
+| `preparar_anfitrion` | 1.1 y 1.2 (NetworkManager, ruta y unidad de systemd) |
+| `crear_contenedor` y `esperar_red` | 1.3 (con `lxc.start.auto`) |
 | `dentro` | 1.4 (`lxc-attach --clear-env`) |
 | `instalar_web` | 1.5 y 1.6 |
 | `esperar_web` | 1.7 |
@@ -666,9 +706,11 @@ sudo systemctl stop lxc-net
 ip -br addr show lxcbr0
 ```
 
-`ip` debe responder `Device "lxcbr0" does not exist`. Al reiniciar el PC,
-`lxc-net` vuelve a arrancar; para volver a la parte 1 basta con `sudo systemctl
-start lxc-net`.
+`destruir` borra también la unidad `lxc-docker-user.service` del paso 1.2 y
+sus reglas. `ip` debe responder `Device "lxcbr0" does not exist`. Al reiniciar
+el PC, `lxc-net` vuelve a arrancar: si `lxcbr0` tiene la ruta de 10.0.3.0/24,
+`despliegue.py` de la parte 2 se niega a desplegar y pide pararla. Para volver
+a la parte 1 basta con `sudo systemctl start lxc-net`.
 
 # 2. Parte 2: la red del laboratorio con Docker, a mano
 
@@ -720,6 +762,7 @@ dirección:
 docker network create --driver bridge \
   --subnet 10.200.0.0/30 --gateway 10.200.0.2 \
   -o com.docker.network.bridge.name=dk-prof \
+  -o com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected \
   lab3103-prof
 ```
 
@@ -729,6 +772,7 @@ docker network create --driver bridge \
 | `--subnet 10.200.0.0/30` | Las direcciones de la red |
 | `--gateway 10.200.0.2` | La dirección que Docker pone al puente, es decir, al anfitrión. Aquí es la del PC Profesor |
 | `-o com.docker.network.bridge.name=dk-prof` | Nombre del puente en Linux (si no, Docker inventa uno, como `br-3f2a1c...`) |
+| `-o com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected` | Desactiva una protección de Docker 28 que rompe el encaminamiento (se explica abajo) |
 | `lab3103-prof` | Nombre de la red en Docker |
 
 Las otras ocho llevan además `inhibit_ipv4`. Docker reserva la dirección de la
@@ -736,31 +780,46 @@ puerta de enlace (la .6 de los enlaces /29 y la .254 de las redes /24), pero
 **no se la pone** al puente: el anfitrión no está en esas redes y tiene que
 llegar a ellas a través de los routers.
 
+Todas llevan también `nat-unprotected` (§4.5.1). Desde la versión 28, Docker
+descarta los paquetes dirigidos a la dirección de un contenedor que no llegan
+por el puente de su red. Es justo lo que hacen los routers: un ping de RA a
+10.2.0.1 (RB en el enlace con RC) llega a RB por `dk-ab`, no por `dk-bc`, y sin
+esta opción se descartaría. Con Docker anterior al 28 la opción no hace falta y
+se ignora.
+
 ```{.bash .docker}
 docker network create --subnet 10.100.0.0/24 --gateway 10.100.0.254 \
   -o com.docker.network.bridge.name=dk-srv \
-  -o com.docker.network.bridge.inhibit_ipv4=true lab3103-srv
+  -o com.docker.network.bridge.inhibit_ipv4=true \
+  -o com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected lab3103-srv
 docker network create --subnet 10.1.0.0/29 --gateway 10.1.0.6 \
   -o com.docker.network.bridge.name=dk-ab \
-  -o com.docker.network.bridge.inhibit_ipv4=true lab3103-ab
+  -o com.docker.network.bridge.inhibit_ipv4=true \
+  -o com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected lab3103-ab
 docker network create --subnet 10.2.0.0/29 --gateway 10.2.0.6 \
   -o com.docker.network.bridge.name=dk-bc \
-  -o com.docker.network.bridge.inhibit_ipv4=true lab3103-bc
+  -o com.docker.network.bridge.inhibit_ipv4=true \
+  -o com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected lab3103-bc
 docker network create --subnet 10.3.0.0/29 --gateway 10.3.0.6 \
   -o com.docker.network.bridge.name=dk-bd \
-  -o com.docker.network.bridge.inhibit_ipv4=true lab3103-bd
+  -o com.docker.network.bridge.inhibit_ipv4=true \
+  -o com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected lab3103-bd
 docker network create --subnet 10.0.1.0/24 --gateway 10.0.1.254 \
   -o com.docker.network.bridge.name=dk-red1 \
-  -o com.docker.network.bridge.inhibit_ipv4=true lab3103-red1
+  -o com.docker.network.bridge.inhibit_ipv4=true \
+  -o com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected lab3103-red1
 docker network create --subnet 10.0.2.0/24 --gateway 10.0.2.254 \
   -o com.docker.network.bridge.name=dk-red2 \
-  -o com.docker.network.bridge.inhibit_ipv4=true lab3103-red2
+  -o com.docker.network.bridge.inhibit_ipv4=true \
+  -o com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected lab3103-red2
 docker network create --subnet 10.0.3.0/24 --gateway 10.0.3.254 \
   -o com.docker.network.bridge.name=dk-red3 \
-  -o com.docker.network.bridge.inhibit_ipv4=true lab3103-red3
+  -o com.docker.network.bridge.inhibit_ipv4=true \
+  -o com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected lab3103-red3
 docker network create --subnet 10.0.4.0/24 --gateway 10.0.4.254 \
   -o com.docker.network.bridge.name=dk-red4 \
-  -o com.docker.network.bridge.inhibit_ipv4=true lab3103-red4
+  -o com.docker.network.bridge.inhibit_ipv4=true \
+  -o com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected lab3103-red4
 ```
 
 Comprobación:
@@ -786,7 +845,7 @@ a0815cf11174   lab3103-red1   bridge    local
 f154dac61034   lab3103-red4   bridge    local
 098f3110a012   lab3103-srv    bridge    local
 $ docker network inspect lab3103-ab --format '{{json .IPAM.Config}} {{json .Options}}'
-[{"Subnet":"10.1.0.0/29","Gateway":"10.1.0.6"}] {"com.docker.network.bridge.inhibit_ipv4":"true","com.docker.network.bridge.name":"dk-ab"}
+[{"Subnet":"10.1.0.0/29","Gateway":"10.1.0.6"}] {"com.docker.network.bridge.gateway_mode_ipv4":"nat-unprotected","com.docker.network.bridge.inhibit_ipv4":"true","com.docker.network.bridge.name":"dk-ab"}
 $ ip -br addr show type bridge
 docker0          DOWN           172.17.0.1/16
 dk-prof          DOWN           10.200.0.2/30
@@ -915,8 +974,10 @@ LISTEN 0      4096       127.0.0.1:24224      0.0.0.0:*
 
 Cada router usa tres ficheros: su propio `frr.conf`, con las rutas estáticas, y
 dos comunes a todos, `vtysh.conf` y `arranque.sh`. Las rutas son las de la
-tabla de §4.3: RA, RC y RD sólo tienen una ruta por defecto hacia RB, y RB
-conoce las cuatro redes de los PCs y envía todo lo demás a RA.
+tabla de §4.3: RC y RD sólo tienen una ruta por defecto hacia RB, y RB
+conoce las cuatro redes de los PCs y envía todo lo demás a RA. RA tiene una
+ruta por cada red que está detrás de RB y ninguna por defecto, para que un
+destino de fuera del laboratorio no rebote entre RA y RB (§4.3.3).
 
 ```{.bash .docker}
 mkdir -p routers/ra routers/rb routers/rc routers/rd
@@ -927,7 +988,12 @@ service integrated-vtysh-config
 log file /var/log/frr/frr.log informational
 log timestamp precision 3
 !
-ip route 0.0.0.0/0 10.1.0.2
+ip route 10.0.1.0/24 10.1.0.2
+ip route 10.0.2.0/24 10.1.0.2
+ip route 10.0.3.0/24 10.1.0.2
+ip route 10.0.4.0/24 10.1.0.2
+ip route 10.2.0.0/29 10.1.0.2
+ip route 10.3.0.0/29 10.1.0.2
 !
 line vty
 !
@@ -1338,14 +1404,21 @@ for red in 10.100.0.0/24 10.1.0.0/29 10.2.0.0/29 10.3.0.0/29 10.0.1.0/24 10.0.2.
   sudo ip route replace $red via 10.200.0.1
 done
 ip route | grep 10.200.0.1
+sudo iptables -t raw -S PREROUTING | grep dk-
+```
+
+La última orden comprueba que Docker no ha puesto reglas de la tabla `raw` para
+los puentes del laboratorio (§4.5.1). Con `nat-unprotected` (paso 2.2) no debe
+mostrar nada. Si muestra reglas del tipo `-d 10.1.0.1/32 ! -i dk-ab -j DROP`,
+su Docker es el 28.0 o el 28.1, que las pone pero no admite la opción. En ese
+caso, la solución es que las tramas que cruzan los puentes no pasen por
+iptables:
+
+```{.bash .docker}
 sudo sysctl -w net.bridge.bridge-nf-call-iptables=0
 ```
 
-La última orden hace que las tramas que cruzan un puente (por ejemplo, de RA a RB
-por `dk-ab`) no pasen por el cortafuegos del anfitrión, donde las reglas de
-Docker podrían descartarlas porque sus direcciones no son de esa red. Si
-responde `No such file or directory`, el módulo `br_netfilter` no está cargado y
-no hace falta.
+Es lo que hace el script, sólo en ese caso, y lo deshace al destruir la red.
 
 Salida esperada:
 
@@ -1359,8 +1432,7 @@ $ ip route | grep 10.200.0.1
 10.2.0.0/29 via 10.200.0.1 dev dk-prof
 10.3.0.0/29 via 10.200.0.1 dev dk-prof
 10.100.0.0/24 via 10.200.0.1 dev dk-prof
-$ sudo sysctl -w net.bridge.bridge-nf-call-iptables=0
-net.bridge.bridge-nf-call-iptables = 0
+$ sudo iptables -t raw -S PREROUTING | grep dk-
 ```
 
 ::: captura
@@ -1412,6 +1484,27 @@ RA, RB, RD y PC3, el recorrido de §4.3.1.
 ::: captura
 **Captura `m2_08_pruebas.png`:** los pings y los dos `traceroute`.
 :::
+
+**Un destino de fuera del laboratorio.** Ningún router tiene salida a Internet,
+pero el paquete no debe dar vueltas:
+
+```{.bash .docker}
+docker exec pc1 traceroute -n -q1 -w1 -m8 8.8.8.8
+```
+
+Salida esperada:
+
+```
+traceroute to 8.8.8.8 (8.8.8.8), 8 hops max, 46 byte packets
+ 1  10.0.1.1  0.004 ms
+ 2  10.2.0.1  0.001 ms
+ 3  10.1.0.1  0.001 ms !N
+```
+
+RC y RB lo envían por su ruta por defecto hasta RA, que no tiene ninguna ruta
+para 8.8.8.8 y responde *Network unreachable* (`!N`). Si RA tuviera una ruta por
+defecto hacia RB, el paquete rebotaría entre los dos (§4.3.3), como en el
+experimento del paso 2.11.
 
 **El servidor web**, desde el anfitrión y desde un PC:
 
@@ -1537,7 +1630,7 @@ traceroute to 10.0.3.10 (10.0.3.10), 8 hops max, 60 byte packets
 ```
 
 Es un **bucle de encaminamiento**. RB ya no conoce 10.0.3.0/24 y usa su ruta por
-defecto, hacia RA; la ruta por defecto de RA apunta a RB. El paquete rebota
+defecto, hacia RA; la ruta de RA hacia 10.0.3.0/24 apunta a RB. El paquete rebota
 entre los dos hasta que el TTL llega a 0 y el router de turno responde *Time to
 live exceeded*. El TTL existe precisamente para que un bucle no mantenga un
 paquete circulando para siempre.
@@ -1571,7 +1664,8 @@ ip route | grep 10.200.0.1
 La última orden no muestra nada: las rutas del anfitrión salían por `dk-prof` y
 desaparecen con él. La carpeta `logs/` conserva los datos de fluentd; como sus
 ficheros son del usuario de fluentd, para borrarla hace falta `sudo rm -rf
-~/lab3103-a-mano/logs`. `bridge-nf-call-iptables` vuelve a 1 al reiniciar el PC.
+~/lab3103-a-mano/logs`. Si tuvo que poner `bridge-nf-call-iptables` a 0 en el
+paso 2.9, vuelva a ponerlo a 1 (o reinicie el PC).
 
 ## 2.13 Lo mismo con el script
 
@@ -1615,8 +1709,8 @@ Cada opción de `docker run` tiene su campo en el Compose:
 | `--restart unless-stopped` | `restart: unless-stopped` |
 | `docker build -t lab3103-servidor servidor/` | `build: ./servidor` e `image: lab3103-servidor` |
 | Arrancar fluentd el primero y comprobar que escucha | `healthcheck` de fluentd y `depends_on` con `condition: service_healthy` |
-| `ip route replace` y `sysctl` en el anfitrión (paso 2.9) | `configurar_anfitrion()` en `despliegue.py` |
-| Las pruebas del paso 2.10 | `despliegue.py probar` (40 pruebas) |
+| `ip route replace` en el anfitrión y la comprobación de la tabla `raw` (paso 2.9) | `configurar_anfitrion()` en `despliegue.py` |
+| Las pruebas del paso 2.10 | `despliegue.py probar` (41 pruebas) |
 
 Ahora el despliegue completo con el script:
 
@@ -1635,7 +1729,7 @@ sudo ./despliegue.py destruir
 ```
 
 ::: captura
-**Captura `m2_13_script.png`:** el resultado de `despliegue.py probar` (40/40 pruebas correctas).
+**Captura `m2_13_script.png`:** el resultado de `despliegue.py probar` (41/41 pruebas correctas).
 :::
 
 # 3. Parte 3: Kubernetes a mano
@@ -1969,36 +2063,50 @@ ReplicaSet `web-9bd756c7f` (el sufijo resume la plantilla), y este crea los pods
 ```{.bash .k8s}
 diff 4-deployment-v1.yaml 4-deployment-v2.yaml
 kubectl apply -f 4-deployment-v2.yaml
+kubectl rollout status deployment/web
 ```
 
-Observe la segunda terminal durante medio minuto: aparece un pod nuevo
-(`web-5f768bb997-xxxxx`) que pasa por `ContainerCreating`, `Completed` y
-`CrashLoopBackOff`, con los reinicios en aumento, mientras los tres de nginx
-siguen `Running`. Después:
+Además de la imagen y la anotación, la versión 2 indica la orden del
+contenedor: `python -u -m http.server 80`. Sin ella, el contenedor de Python
+terminaría nada más arrancar y la actualización se quedaría detenida (§5.7.3 y
+§5.7.5).
+
+Observe la segunda terminal mientras `rollout status` espera: aparece un pod
+nuevo, pasa a `Running` y, unos 10 segundos después (`minReadySeconds`), uno de
+nginx pasa a `Terminating`. Así, de uno en uno, hasta tener tres pods de Python.
+Salida esperada de `rollout status` (orientativa):
+
+```
+$ kubectl rollout status deployment/web
+Waiting for deployment "web" rollout to finish: 1 out of 3 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 2 out of 3 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 2 out of 3 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+deployment "web" successfully rolled out
+```
+
+Después:
 
 ```{.bash .k8s}
-kubectl rollout status deployment/web --timeout=10s
 kubectl get rs -l app=web
 kubectl get pods -l app=web
 kubectl describe deployment web
+kubectl logs deployment/web
 ```
 
-Salida esperada (la de `describe`, abreviada):
+Salida esperada (orientativa; los sufijos de los nombres serán otros, y la de
+`describe` está abreviada):
 
 ```
-$ kubectl rollout status deployment/web --timeout=10s
-Waiting for deployment "web" rollout to finish: 1 out of 3 new replicas have been updated...
-error: timed out waiting for the condition
 $ kubectl get rs -l app=web
 NAME             DESIRED   CURRENT   READY   AGE
-web-5f768bb997   1         1         0       35s
-web-9bd756c7f    3         3         3       55s
+web-6b7c9d5f48   3         3         3       45s
+web-9bd756c7f    0         0         0       2m
 $ kubectl get pods -l app=web
-NAME                   READY   STATUS      RESTARTS      AGE
-web-5f768bb997-6trm2   0/1     Completed   2 (34s ago)   35s
-web-9bd756c7f-7xnrh    1/1     Running     0             55s
-web-9bd756c7f-k7f9w    1/1     Running     0             55s
-web-9bd756c7f-phvmm    1/1     Running     0             55s
+NAME                   READY   STATUS    RESTARTS   AGE
+web-6b7c9d5f48-2kqzt   1/1     Running   0          45s
+web-6b7c9d5f48-8w5mn   1/1     Running   0          31s
+web-6b7c9d5f48-tx7rd   1/1     Running   0          17s
 $ kubectl describe deployment web
 ...
 MinReadySeconds:        10
@@ -2007,27 +2115,34 @@ RollingUpdateStrategy:  25% max unavailable, 25% max surge
 Events:
   Type    Reason             Age   From                   Message
   ----    ------             ----  ----                   -------
-  Normal  ScalingReplicaSet  55s   deployment-controller  Scaled up replica set web-9bd756c7f from 0 to 3
-  Normal  ScalingReplicaSet  35s   deployment-controller  Scaled up replica set web-5f768bb997 from 0 to 1
+  Normal  ScalingReplicaSet  2m    deployment-controller  Scaled up replica set web-9bd756c7f from 0 to 3
+  Normal  ScalingReplicaSet  45s   deployment-controller  Scaled up replica set web-6b7c9d5f48 from 0 to 1
+  Normal  ScalingReplicaSet  33s   deployment-controller  Scaled down replica set web-9bd756c7f from 3 to 2
+  Normal  ScalingReplicaSet  31s   deployment-controller  Scaled up replica set web-6b7c9d5f48 from 1 to 2
+  Normal  ScalingReplicaSet  19s   deployment-controller  Scaled down replica set web-9bd756c7f from 2 to 1
+  Normal  ScalingReplicaSet  17s   deployment-controller  Scaled up replica set web-6b7c9d5f48 from 2 to 3
+  Normal  ScalingReplicaSet  5s    deployment-controller  Scaled down replica set web-9bd756c7f from 1 to 0
+$ kubectl logs deployment/web
+Found 3 pods, using pod/web-6b7c9d5f48-2kqzt
+Serving HTTP on 0.0.0.0 port 80 (http://0.0.0.0:80/) ...
 ```
 
-La actualización se ha detenido a propósito: el pod de Python termina nada más
-arrancar y nunca está listo 10 segundos seguidos (`minReadySeconds`), así que el
-Deployment no retira ningún pod de nginx (§5.7.2 y §5.7.3). Para ver por qué
-falla el pod, copie su nombre de la salida de `get pods` (el que está `0/1`; el
-suyo tendrá otro sufijo) y:
+Los eventos son el registro de la actualización (§5.7.2): el ReplicaSet nuevo
+sube de 1 en 1 y el antiguo baja de 1 en 1, siempre con al menos 3 pods
+disponibles. El antiguo se queda con 0 pods, pero no se borra: es la revisión 1
+del historial. `logs` muestra el arranque del servidor de Python en uno de los
+pods nuevos. Para comprobar que responde, desde uno de ellos (copie el nombre
+de la salida de `get pods`):
 
 ```{.bash .manual}
-kubectl describe pod web-5f768bb997-6trm2
-kubectl logs web-5f768bb997-6trm2
+kubectl exec web-6b7c9d5f48-2kqzt -- wget -qO- http://127.0.0.1/ | head -n 6
 ```
 
-`describe` muestra `Last State: Terminated`, `Reason: Completed`, `Exit Code: 0`
-y el evento `Back-off restarting failed container`. `logs` no muestra nada:
-`python3` termina sin escribir.
+Devuelve un listado de directorio (`<title>Directory listing for /</title>`):
+`http.server` sirve los ficheros de la carpeta de trabajo.
 
 ::: captura
-**Capturas:** `m3_09_deployment.png` (la versión 1 con sus tres pods) y `m3_10_actualizacion.png` (los dos ReplicaSets, los pods y los eventos del Deployment).
+**Capturas:** `m3_09_deployment.png` (la versión 1 con sus tres pods) y `m3_10_actualizacion.png` (`rollout status`, los ReplicaSets, los eventos del Deployment y el registro del pod).
 :::
 
 ## 3.6 Actividad 5: historial y vuelta a la versión 1
@@ -2039,21 +2154,16 @@ Con la segunda terminal todavía observando los pods:
 ```{.bash .k8s}
 diff 4-deployment-v2.yaml 5-deployment-v3.yaml
 kubectl apply -f 5-deployment-v3.yaml
-sleep 20
+kubectl rollout status deployment/web
 kubectl get pods -l app=web
 kubectl rollout history deployment/web
 kubectl rollout history deployment/web --revision=2
 ```
 
-Salida esperada:
+La actualización es como la anterior: los tres pods de Python 3.6 se sustituyen,
+de uno en uno, por tres de Python 3.7. Salida esperada del historial:
 
 ```
-$ kubectl get pods -l app=web
-NAME                  READY   STATUS      RESTARTS      AGE
-web-7f959768d-6mrbs   0/1     Completed   2 (20s ago)   20s
-web-9bd756c7f-7xnrh   1/1     Running     0             7m
-web-9bd756c7f-k7f9w   1/1     Running     0             7m
-web-9bd756c7f-phvmm   1/1     Running     0             7m
 $ kubectl rollout history deployment/web
 deployment.apps/web
 REVISION  CHANGE-CAUSE
@@ -2063,31 +2173,39 @@ REVISION  CHANGE-CAUSE
 ```
 
 `--revision=2` muestra la plantilla completa de esa revisión: la imagen
-`python:3.6-alpine` y la anotación `change-cause`. Ahora, la vuelta a la primera
-versión sin tocar ningún manifiesto:
+`python:3.6-alpine`, su orden y la anotación `change-cause`. Ahora, la vuelta a
+la primera versión sin tocar ningún manifiesto:
 
 ```{.bash .k8s}
 kubectl rollout undo deployment/web --to-revision=1
 kubectl rollout status deployment/web
-kubectl get pods -l app=web
-kubectl get rs -l app=web
+kubectl get rs,pods -l app=web
+kubectl get deployment web -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
 kubectl rollout history deployment/web
 ```
 
-Salida esperada:
+Salida esperada (orientativa):
 
 ```
 $ kubectl rollout undo deployment/web --to-revision=1
 Warning: resource deployments/web was previously managed with 'kubectl apply'. ...
 deployment.apps/web rolled back
 $ kubectl rollout status deployment/web
+Waiting for deployment "web" rollout to finish: 1 out of 3 new replicas have been updated...
+...
 deployment "web" successfully rolled out
-$ kubectl get pods -l app=web
-NAME                  READY   STATUS        RESTARTS      AGE
-web-7f959768d-6mrbs   0/1     Terminating   3 (24s ago)   38s
-web-9bd756c7f-7xnrh   1/1     Running       0             7m18s
-web-9bd756c7f-k7f9w   1/1     Running       0             7m18s
-web-9bd756c7f-phvmm   1/1     Running       0             7m18s
+$ kubectl get rs,pods -l app=web
+NAME                             DESIRED   CURRENT   READY   AGE
+replicaset.apps/web-6b7c9d5f48   0         0         0       3m
+replicaset.apps/web-7f4d8b6c59   0         0         0       1m30s
+replicaset.apps/web-9bd756c7f    3         3         3       4m
+
+NAME                      READY   STATUS    RESTARTS   AGE
+pod/web-9bd756c7f-4hzkp   1/1     Running   0          40s
+pod/web-9bd756c7f-m2c8v   1/1     Running   0          26s
+pod/web-9bd756c7f-xq9fd   1/1     Running   0          12s
+$ kubectl get deployment web -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+nginx:alpine
 $ kubectl rollout history deployment/web
 deployment.apps/web
 REVISION  CHANGE-CAUSE
@@ -2096,12 +2214,13 @@ REVISION  CHANGE-CAUSE
 4         Versión 1: imagen nginx:alpine
 ```
 
-Los pods de nginx conservan su edad: no se han reiniciado, porque el Deployment
-ha reutilizado el ReplicaSet de la revisión 1, que ahora es la revisión 4. El
-aviso de kubectl se explica en §5.8.2.
+El Deployment ha reutilizado el ReplicaSet de la revisión 1 (`web-9bd756c7f`, el
+mismo sufijo que al principio), que ahora es la revisión 4, y lo ha vuelto a
+escalar de 0 a 3. Los pods de nginx son nuevos, porque ese ReplicaSet no tenía
+ninguno desde la actividad 4. El aviso de kubectl se explica en §5.8.2.
 
 ::: captura
-**Capturas:** `m3_11_historial.png` (los pods con python 3.7 y el historial con las tres versiones) y `m3_12_rollback.png` (la vuelta atrás y el historial final).
+**Capturas:** `m3_11_historial.png` (los pods con python 3.7 y el historial con las tres versiones) y `m3_12_rollback.png` (la vuelta atrás, la imagen y el historial final).
 :::
 
 ## 3.7 Limpieza y comparación con el script
@@ -2163,7 +2282,7 @@ Van en `3_Practica/<n>_Parte/documentacion/capturas/manual/`, según la parte:
 | `m2_10_tcpdump.png` | Tráfico en el enlace RB–RD | 2.10 |
 | `m2_11_fluentd_logs.png` | Ficheros de fluentd y registros de RB | 2.10 |
 | `m2_12_bucle.png` | Bucle de encaminamiento entre RA y RB | 2.11 |
-| `m2_13_script.png` | `despliegue.py probar`: 40/40 | 2.13 |
+| `m2_13_script.png` | `despliegue.py probar`: 41/41 | 2.13 |
 | `m3_01_cluster.png` | Nodo y pods de `kube-system` | 3.1 |
 | `m3_02_pod.png` | `nginx-pod` y sus eventos | 3.2 |
 | `m3_03_port_forward.png` | El túnel y el `curl` | 3.2 |
@@ -2173,7 +2292,7 @@ Van en `3_Practica/<n>_Parte/documentacion/capturas/manual/`, según la parte:
 | `m3_07_rs_plantilla.png` | Dos réplicas distintas | 3.4 |
 | `m3_08_rs_solucion.png` | Dos réplicas iguales y el `comprobador` | 3.4 |
 | `m3_09_deployment.png` | Deployment versión 1 | 3.5 |
-| `m3_10_actualizacion.png` | Actualización detenida y eventos | 3.5 |
+| `m3_10_actualizacion.png` | Actualización completada, eventos y registro del pod | 3.5 |
 | `m3_11_historial.png` | Historial con las tres versiones | 3.6 |
 | `m3_12_rollback.png` | Vuelta a la versión 1 | 3.6 |
 
@@ -2188,7 +2307,10 @@ Van en `3_Practica/<n>_Parte/documentacion/capturas/manual/`, según la parte:
 | `Pool overlaps with other one on this address space` | Ya existe una red de Docker con esas direcciones | `docker network ls` y `docker network rm` |
 | `Conflict. The container name ... is already in use` | Queda un contenedor de una prueba anterior | `docker rm -f` con su nombre |
 | El anfitrión no llega a los PCs | Faltan las rutas del paso 2.9, o la red de la práctica 2 sigue desplegada | `ip route` e `ip -br addr`: 10.200.0.2 sólo debe estar en `dk-prof` |
-| Los contenedores LXC no salen a Internet | El cortafuegos de Docker descarta su tráfico | Reglas de `DOCKER-USER` del paso 1.2 |
+| Los contenedores LXC no salen a Internet | El cortafuegos de Docker descarta su tráfico | Reglas de `DOCKER-USER` del paso 1.2 (con la unidad de systemd, para que vuelvan al reiniciar) |
+| `lxc-attach`: `Failed to get init pid` | El contenedor está parado, por ejemplo tras reiniciar el PC | `sudo lxc-start -n web1`; con `lxc.start.auto = 1` (paso 1.3) arranca solo |
+| Desde un router, los pings a las direcciones de otro router en otras redes fallan | Docker 28 descarta los paquetes que no llegan por la red del contenedor | `gateway_mode_ipv4=nat-unprotected` en todas las redes (paso 2.2) |
+| `despliegue.py` dice que LXC usa 10.0.3.0/24 | La red de LXC de la parte 1 está en marcha | `sudo systemctl stop lxc-net` |
 | `node bin/www` o `npm start` terminan con `EADDRINUSE` | `app.js` ya abre el puerto 3000 | Lanzar `node app.js` |
 | `docker logs` de un router vacío o fluentd sin ficheros | fluentd escribe cada 5 segundos | Espere y repita |
 | minikube: `PROVIDER_DOCKER_NEWGRP` | Su usuario no puede usar Docker | Grupo `docker`, como arriba |

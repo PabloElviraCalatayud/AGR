@@ -136,16 +136,16 @@ partes.
 | Red del laboratorio 3103 | 4 routers, servidor, un PC por cada red inferior y 9 redes | Apartado 4.2 |
 | Una subred puede sustituirse por el anfitrión | Opcional. Se mantienen los 4 PCs y el anfitrión hace de PC Profesor | Apartado 4.2 |
 | Software Routing Suite en los routers | Imagen oficial `frrouting/frr:v8.4.1` | Apartado 4.5.2 |
-| Rutas estáticas y conectividad global | 8 rutas estáticas en `frr.conf` | Apartado 4.3 y pruebas 1 a 4 |
+| Rutas estáticas y conectividad global | 13 rutas estáticas en `frr.conf` | Apartado 4.3 y pruebas 1 a 5 |
 | Servicio web en el servidor | SSR-master-server (el mismo de la parte 1) | Prueba 1 y captura del navegador |
 | fluentd recoge los datos de FRR | Contenedor `fluentd` y *logging driver* `fluentd` en los routers | Apartado 4.7 |
 | Compose modificado para ello | `logging`, `healthcheck`, `depends_on`, servicio `fluentd` | Apartado 4.5.1 |
-| Los datos se guardan en la ruta indicada | `logs/frr/<router>.<fecha>.log` | Prueba 5 y orden `logs` |
+| Los datos se guardan en la ruta indicada | `logs/frr/<router>.<fecha>.log` | Prueba 6 y orden `logs` |
 | Las máquinas inferiores acceden a la web | `wget` desde pc1 a pc4 | Prueba 3 |
 | El anfitrión accede a la web | `curl` desde el anfitrión, a través de RA | Prueba 1 |
 | Plan de numeración con dibujo | `topologia_docker.png` y tablas | Apartado 4.2 |
 | Tablas de enrutamiento | Tabla de rutas y `show ip route` de cada router | Apartado 4.3 |
-| Plan de pruebas | `despliegue.py probar`: 40 pruebas en 5 bloques | Apartado 4.8 |
+| Plan de pruebas | `despliegue.py probar`: 41 pruebas en 6 bloques | Apartado 4.8 |
 | Configuraciones adicionales | Ver apartado 4.10 | Apartado 4.10 |
 
 ## 1.3 Parte 3: Kubernetes
@@ -229,10 +229,16 @@ Las tres partes usan contenedores, pero con filosofías distintas:
 - **iptables y la cadena FORWARD.** Filtran los paquetes que el anfitrión
   reenvía. Docker pone la política de FORWARD en DROP y ofrece la cadena
   `DOCKER-USER` para las reglas del usuario. Esto afecta a LXC (apartado
-  3.3.4).
+  3.3.3).
 - **`br_netfilter`.** Con este módulo cargado (Docker lo carga), las tramas que
   atraviesan un puente pasan también por iptables
-  (`bridge-nf-call-iptables=1`). Esto afecta a la parte 2 (apartado 4.6.2).
+  (`bridge-nf-call-iptables=1`). Desde la versión 28, Docker añade además en
+  la tabla `raw` reglas que descartan los paquetes dirigidos a un contenedor
+  que no llegan por la red de ese contenedor. Las dos cosas afectan a la parte
+  2 (apartado 4.5.1).
+- **NetworkManager.** Es el gestor de red de Ubuntu de escritorio. Si adopta
+  un puente que no ha creado él, como `lxcbr0`, puede quitarle su ruta. Esto
+  afecta a LXC (apartado 3.3.3).
 
 
 # 3. Parte 1: contenerización con LXC
@@ -372,25 +378,61 @@ dentro() { local c=$1; shift; lxc-attach -n "$c" --clear-env -- env PATH=/usr/lo
 ### 3.3.3 `preparar_anfitrion`: requisitos del anfitrión
 
 ```bash
+# Red de LXC (valores por defecto de lxc-net, que /etc/default/lxc-net puede cambiar)
+LXC_BRIDGE=lxcbr0; LXC_ADDR=10.0.3.1; LXC_NETWORK=10.0.3.0/24
+[ -f /etc/default/lxc-net ] && . /etc/default/lxc-net
+UNIDAD_CORTAFUEGOS=/etc/systemd/system/lxc-docker-user.service
+
 preparar_anfitrion() {
     if ! command -v lxc-create >/dev/null; then
         info "Instalando LXC"
         apt-get update -q && apt-get install -y -q lxc lxc-templates
     fi
     systemctl start lxc-net
+    # LXC usa 10.0.3.0/24, que también es la RED 3 del laboratorio (prácticas 2 y 3)
     if ip route | grep -q '^10\.0\.3\.0/24 via'; then
         error "la RED 3 del laboratorio (10.0.3.0/24) está desplegada: elimínela antes (destruir)"
     fi
+    # NetworkManager puede adoptar el puente de LXC y su ruta desaparece: el
+    # anfitrión enviaría los paquetes de los contenedores a su router de casa
+    if command -v nmcli >/dev/null &&
+        nmcli -t -f DEVICE,STATE device 2>/dev/null | grep -q "^$LXC_BRIDGE:connected"; then
+        printf '[keyfile]\nunmanaged-devices=interface-name:%s;interface-name:veth*\n' \
+            "$LXC_BRIDGE" > /etc/NetworkManager/conf.d/lxc.conf
+        systemctl reload NetworkManager
+        info "NetworkManager deja de gestionar $LXC_BRIDGE (/etc/NetworkManager/conf.d/lxc.conf)"
+    fi
+    if ! ip route show "$LXC_NETWORK" | grep -q "dev $LXC_BRIDGE"; then
+        ip route replace "$LXC_NETWORK" dev "$LXC_BRIDGE" proto kernel scope link src "$LXC_ADDR"
+        info "Repuesta la ruta $LXC_NETWORK por $LXC_BRIDGE"
+    fi
+    # Docker deja el reenvío del cortafuegos en DROP: se permite el de lxcbr0 (lo
+    # necesitan la salida a Internet y el balanceador). Las reglas de iptables se
+    # pierden al reiniciar: una unidad de systemd las vuelve a poner en cada arranque.
     if iptables -L DOCKER-USER -n >/dev/null 2>&1; then
-        for sentido in -i -o; do
-            iptables -C DOCKER-USER "$sentido" lxcbr0 -j ACCEPT 2>/dev/null ||
-                iptables -I DOCKER-USER "$sentido" lxcbr0 -j ACCEPT
-        done
+        cat > "$UNIDAD_CORTAFUEGOS" <<FIN
+[Unit]
+Description=Permite el tráfico de $LXC_BRIDGE en el cortafuegos de Docker (desplegar_lxc.sh)
+After=docker.service lxc-net.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for s in -i -o; do iptables -C DOCKER-USER \$\$s $LXC_BRIDGE -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER \$\$s $LXC_BRIDGE -j ACCEPT; done'
+
+[Install]
+WantedBy=multi-user.target
+FIN
+        systemctl daemon-reload
+        systemctl enable -q lxc-docker-user.service
+        systemctl restart lxc-docker-user.service
     fi
 }
 ```
 
-Hace tres cosas:
+Las variables `LXC_*` son la red de LXC. Se leen de `/etc/default/lxc-net`
+si existe, por si se ha cambiado la red por defecto. La función hace cinco
+cosas:
 
 1. **Instala LXC** si no está (`lxc` y `lxc-templates`) y arranca `lxc-net`,
    que crea `lxcbr0`.
@@ -399,15 +441,29 @@ Hace tres cosas:
    Cuando esas redes están desplegadas, el anfitrión tiene una ruta
    `10.0.3.0/24 via 10.200.0.1`. Si existe, se aborta: las direcciones de LXC
    serían inalcanzables.
-3. **Permite el reenvío de `lxcbr0` si Docker está instalado.** Al arrancar,
+3. **Saca `lxcbr0` de NetworkManager.** En Ubuntu de escritorio,
+   NetworkManager puede adoptar el puente que crea `lxc-net` («connected
+   (externally)» en `nmcli device`) y quitarle su ruta. Sin la ruta
+   10.0.3.0/24, el anfitrión envía los paquetes para los contenedores a su
+   router de casa y no llega a ellos. El fichero
+   `/etc/NetworkManager/conf.d/lxc.conf` le indica que no gestione `lxcbr0`
+   ni los extremos veth.
+4. **Repone la ruta de la red de LXC** si falta, con los mismos datos que le da
+   el kernel al poner la dirección en el puente (`proto kernel scope link`).
+5. **Permite el reenvío de `lxcbr0` si Docker está instalado.** Al arrancar,
    Docker pone la política de la cadena FORWARD de iptables en DROP, para
    aislar sus contenedores. Pero los paquetes de los contenedores LXC hacia
    Internet también se reenvían por el anfitrión, así que se descartarían y
    `apt` o `git clone` no funcionarían dentro. Docker reserva la cadena
    `DOCKER-USER`, que se evalúa al principio de FORWARD, para las reglas del
-   usuario. El script añade dos reglas, una por sentido: `-i lxcbr0` (entra por
-   `lxcbr0`) y `-o lxcbr0` (sale por `lxcbr0`). `iptables -C` comprueba si la
-   regla ya existe, para no duplicarla al repetir el script.
+   usuario. Hacen falta dos reglas, una por sentido: `-i lxcbr0` (entra por
+   `lxcbr0`) y `-o lxcbr0` (sale por `lxcbr0`). Como las reglas de iptables se
+   pierden al reiniciar, el script no las pone directamente: crea la unidad de
+   systemd `lxc-docker-user.service`, que las añade en cada arranque después de
+   Docker y de `lxc-net` (`After=`). `iptables -C` comprueba si la regla ya
+   existe, para no duplicarla. En el fichero de la unidad, systemd interpreta
+   `$`, así que la variable del bucle se escribe `$$s` (en el *here-document*
+   del script aparece como `\$\$s` para que bash no la sustituya).
 
 ### 3.3.4 `esperar_red` y `crear_contenedor`
 
@@ -427,7 +483,10 @@ crear_contenedor() {
         info "Creando el contenedor $c (Ubuntu 22.04)"
         lxc-create -n "$c" -t download -- "${DISTRO[@]}"
     fi
-    lxc-start -n "$c" 2>/dev/null || true
+    # que arranque solo al encender el PC (servicio lxc)
+    grep -q '^lxc.start.auto' "/var/lib/lxc/$c/config" ||
+        echo "lxc.start.auto = 1" >> "/var/lib/lxc/$c/config"
+    lxc-start -n "$c" 2>/dev/null || true      # ya arrancado: no es un error
     esperar_red "$c"
 }
 ```
@@ -437,6 +496,11 @@ no existe). Así el script es **idempotente**: se puede ejecutar otra vez sin
 romper nada. Los argumentos que van detrás de `--` en `lxc-create` no son para
 LXC, sino para la plantilla `download`: la distribución, la versión y la
 arquitectura.
+
+La línea `lxc.start.auto = 1` en la configuración del contenedor
+(`/var/lib/lxc/<nombre>/config`) hace que el servicio `lxc` lo arranque al
+encender el PC. Sin ella, después de reiniciar el contenedor está parado y
+`lxc-attach` falla con «Failed to get init pid».
 
 Justo después de `lxc-start` el contenedor todavía no tiene red: systemd está
 arrancando y el cliente DHCP aún no ha pedido dirección. `esperar_red` espera,
@@ -610,10 +674,13 @@ instancia y del balanceador.
 
 `probar` es el plan de pruebas. Usa una función interna `probar <descripción>
 <orden>` que ejecuta la orden con `eval`, cuenta los aciertos y escribe `OK` o
-`FALLO`. Para cada instancia comprueba cuatro cosas:
+`FALLO`. Primero comprueba que el anfitrión tiene la ruta de la red de LXC
+por `lxcbr0` (apartado 3.3.3). Después, para cada instancia, comprueba cinco
+cosas:
 
 | Prueba | Orden | Qué demuestra |
 |---|---|---|
+| Arranque automático | `lxc.start.auto = 1` en `/var/lib/lxc/<c>/config` | El contenedor arranca solo con el PC |
 | Servicio activo | `systemctl is-active ssr-server` dentro | systemd mantiene el servidor en marcha |
 | Puerto 3000 dentro del contenedor | `curl http://localhost:3000/` dentro | La aplicación responde |
 | Anfitrión a la instancia | `curl http://<IP>:3000/` desde el anfitrión | Es accesible desde el anfitrión (lo que pide el enunciado) |
@@ -623,14 +690,15 @@ Si existe el balanceador, comprueba también que responde y hace 6 peticiones
 mostrando la cabecera `X-Instancia` de cada respuesta. Con tres instancias
 deben salir las tres direcciones por turnos. El resultado final es
 `Resultado: aciertos/total`, y el código de salida es 0 sólo si todo es
-correcto. Con tres instancias son 13 pruebas.
+correcto. Con tres instancias son 17 pruebas.
 
 `destruir` para (`lxc-stop -k`) y borra (`lxc-destroy`) las instancias y el
-balanceador. No desinstala LXC ni quita las reglas de `DOCKER-USER`, que son
-inofensivas.
+balanceador, desactiva y borra la unidad `lxc-docker-user.service` y quita sus
+reglas de `DOCKER-USER`. No desinstala LXC ni vuelve a dar `lxcbr0` a
+NetworkManager.
 
 Al final, un `case` elige la función según el primer argumento. Sin
-argumentos, o con uno desconocido, muestra la ayuda: las líneas 2 a 15 del
+argumentos, o con uno desconocido, muestra la ayuda: las líneas 2 a 16 del
 propio script.
 
 ## 3.4 Ejecución y resultados
@@ -664,6 +732,9 @@ $ sudo lxc-attach -n web1                                # shell dentro del cont
 $ curl -sI http://10.0.3.129/ | grep -i x-instancia      # instancia que atiende
 $ cat /var/lib/lxc/web1/config                           # configuración del contenedor
 $ ip addr show lxcbr0                                    # el puente de LXC (10.0.3.1)
+$ ip route show 10.0.3.0/24                              # ruta de la red de LXC por lxcbr0
+$ nmcli device | grep lxcbr0                             # "unmanaged": NetworkManager no lo toca
+$ systemctl status lxc-docker-user                       # reglas de DOCKER-USER en cada arranque
 ```
 
 ## 3.6 Decisiones y problemas encontrados
@@ -671,7 +742,9 @@ $ ip addr show lxcbr0                                    # el puente de LXC (10.
 | Problema o decisión | Solución |
 |---|---|
 | `npm start` falla con `EADDRINUSE` | Lanzar `node app.js` (apartado 3.3.5) |
-| Con Docker instalado, los contenedores LXC no salían a Internet | Reglas `ACCEPT` para `lxcbr0` en `DOCKER-USER` |
+| Con Docker instalado, los contenedores LXC no salían a Internet | Reglas `ACCEPT` para `lxcbr0` en `DOCKER-USER`, puestas en cada arranque por una unidad de systemd |
+| NetworkManager adoptaba `lxcbr0` y desaparecía la ruta 10.0.3.0/24 | `lxcbr0` sin gestionar (`/etc/NetworkManager/conf.d/lxc.conf`) y la ruta repuesta |
+| Tras reiniciar el PC, `lxc-attach` fallaba con «Failed to get init pid» | Arranque automático de los contenedores (`lxc.start.auto = 1`) |
 | La red de LXC coincide con la RED 3 del laboratorio | El script comprueba la ruta y aborta con un mensaje claro |
 | Node.js de Ubuntu 22.04 demasiado antiguo (v12) | Node.js 22 desde NodeSource |
 | Repetir el script no debe romper nada | Todo es idempotente: se comprueba antes de crear, clonar o instalar |
@@ -845,11 +918,12 @@ de salida por la subred conectada.
 
 ## 4.3 Tablas de enrutamiento
 
-La topología es un árbol con RB en el centro. Basta con 8 rutas estáticas:
+La topología es un árbol con RB en el centro. Bastan 13 rutas estáticas:
 
 | Router | Destino | Siguiente salto | Motivo |
 |---|---|---|---|
-| RA | 0.0.0.0/0 | 10.1.0.2 (RB) | Todo lo que no es suyo está detrás de RB |
+| RA | 10.0.1.0/24 a 10.0.4.0/24 | 10.1.0.2 (RB) | Las cuatro redes de usuarios están detrás de RB |
+| RA | 10.2.0.0/29 y 10.3.0.0/29 | 10.1.0.2 (RB) | Los enlaces RB-RC y RB-RD, también |
 | RB | 10.0.1.0/24 | 10.2.0.2 (RC) | RED 1 está detrás de RC |
 | RB | 10.0.2.0/24 | 10.2.0.2 (RC) | RED 2 está detrás de RC |
 | RB | 10.0.3.0/24 | 10.3.0.2 (RD) | RED 3 está detrás de RD |
@@ -858,37 +932,44 @@ La topología es un árbol con RB en el centro. Basta con 8 rutas estáticas:
 | RC | 0.0.0.0/0 | 10.2.0.1 (RB) | Todo lo que no es suyo, hacia RB |
 | RD | 0.0.0.0/0 | 10.3.0.1 (RB) | Todo lo que no es suyo, hacia RB |
 
-Los routers de los extremos (RA, RC y RD) sólo necesitan una ruta por defecto
-hacia el centro. RB es el único que tiene que conocer qué redes hay detrás de
-cada rama. Todo lo demás son redes directamente conectadas (`C`), que el
-kernel conoce sin configurar nada.
+RC y RD sólo necesitan una ruta por defecto hacia el centro, y RB la suya
+hacia RA, que tiene detrás los servidores y el PC Profesor. RB es el único que
+tiene que conocer qué redes hay detrás de cada rama. RA, en cambio, no tiene
+ruta por defecto, sino una ruta por cada red que está detrás de RB (apartado
+4.3.3 explica por qué). Todo lo demás son redes directamente conectadas (`C`),
+que el kernel conoce sin configurar nada.
 
 Esta es la tabla real de RB, tal como la muestra FRR (`show ip route`) en el
 plan de pruebas, sin la leyenda de códigos:
 
 ```
-S>* 0.0.0.0/0 [1/0] via 10.1.0.1, eth2, weight 1, 00:00:18
-S>* 10.0.1.0/24 [1/0] via 10.2.0.2, eth0, weight 1, 00:00:18
-S>* 10.0.2.0/24 [1/0] via 10.2.0.2, eth0, weight 1, 00:00:18
-S>* 10.0.3.0/24 [1/0] via 10.3.0.2, eth1, weight 1, 00:00:18
-S>* 10.0.4.0/24 [1/0] via 10.3.0.2, eth1, weight 1, 00:00:18
-C>* 10.1.0.0/29 is directly connected, eth2, 00:00:18
-C>* 10.2.0.0/29 is directly connected, eth0, 00:00:18
-C>* 10.3.0.0/29 is directly connected, eth1, 00:00:18
+S>* 0.0.0.0/0 [1/0] via 10.1.0.1, eth0, weight 1, 00:02:21
+S>* 10.0.1.0/24 [1/0] via 10.2.0.2, eth1, weight 1, 00:02:21
+S>* 10.0.2.0/24 [1/0] via 10.2.0.2, eth1, weight 1, 00:02:21
+S>* 10.0.3.0/24 [1/0] via 10.3.0.2, eth2, weight 1, 00:02:21
+S>* 10.0.4.0/24 [1/0] via 10.3.0.2, eth2, weight 1, 00:02:21
+C>* 10.1.0.0/29 is directly connected, eth0, 00:02:21
+C>* 10.2.0.0/29 is directly connected, eth1, 00:02:21
+C>* 10.3.0.0/29 is directly connected, eth2, 00:02:21
 ```
 
 `[1/0]` es la distancia administrativa (1 para las estáticas) y la métrica.
 La de RA:
 
 ```
-S>* 0.0.0.0/0 [1/0] via 10.1.0.2, eth0, weight 1, 00:00:18
-C>* 10.1.0.0/29 is directly connected, eth0, 00:00:19
-C>* 10.100.0.0/24 is directly connected, eth2, 00:00:19
-C>* 10.200.0.0/30 is directly connected, eth1, 00:00:19
+S>* 10.0.1.0/24 [1/0] via 10.1.0.2, eth0, weight 1, 00:02:20
+S>* 10.0.2.0/24 [1/0] via 10.1.0.2, eth0, weight 1, 00:02:20
+S>* 10.0.3.0/24 [1/0] via 10.1.0.2, eth0, weight 1, 00:02:20
+S>* 10.0.4.0/24 [1/0] via 10.1.0.2, eth0, weight 1, 00:02:20
+C>* 10.1.0.0/29 is directly connected, eth0, 00:02:20
+S>* 10.2.0.0/29 [1/0] via 10.1.0.2, eth0, weight 1, 00:02:20
+S>* 10.3.0.0/29 [1/0] via 10.1.0.2, eth0, weight 1, 00:02:20
+C>* 10.100.0.0/24 is directly connected, eth2, 00:02:20
+C>* 10.200.0.0/30 is directly connected, eth1, 00:02:20
 ```
 
-Las de RC y RD son como la de RA: una ruta por defecto hacia RB y sus tres
-redes conectadas.
+Las de RC y RD tienen una ruta por defecto hacia RB y sus tres redes
+conectadas.
 
 En el anfitrión, el script añade 8 rutas, una por red del laboratorio
 (menos `prof`, que está conectada), todas `via 10.200.0.1`.
@@ -900,8 +981,8 @@ Un `ping 10.0.4.10` desde el anfitrión sigue este camino:
 1. **Anfitrión.** Busca en su tabla: `10.0.4.0/24 via 10.200.0.1 dev dk-prof`.
    Pregunta por ARP la MAC de 10.200.0.1 en `dk-prof`, RA responde, y le envía
    el paquete.
-2. **RA.** 10.0.4.10 no está en ninguna de sus redes. Usa la ruta por defecto
-   hacia 10.1.0.2 (RB) por la red `ab`, y resta 1 al TTL.
+2. **RA.** 10.0.4.10 no está en ninguna de sus redes. Usa la ruta
+   `10.0.4.0/24 via 10.1.0.2` hacia RB por la red `ab`, y resta 1 al TTL.
 3. **RB.** Encuentra `10.0.4.0/24 via 10.3.0.2` y lo envía a RD por `bd`.
 4. **RD.** 10.0.4.0/24 está directamente conectada (`red4`). Pregunta por ARP
    la MAC de PC4 y le entrega el paquete.
@@ -931,7 +1012,29 @@ cerrado.
 `wget http://10.100.0.11:3000/` desde PC1 va así: PC1 → RC (su puerta de
 enlace) → RB (ruta por defecto de RC) → RA (ruta por defecto de RB) → SRV (red
 conectada de RA). La respuesta vuelve así: SRV → RA (su puerta de enlace) →
-RB (ruta por defecto de RA) → RC (`10.0.1.0/24 via 10.2.0.2` en RB) → PC1.
+RB (`10.0.1.0/24 via 10.1.0.2` en RA) → RC (`10.0.1.0/24 via 10.2.0.2` en
+RB) → PC1.
+
+### 4.3.3 Por qué RA no tiene ruta por defecto
+
+En la práctica 2, y en la primera versión de esta, RA tenía una ruta por
+defecto hacia RB. Pero RB tiene la suya hacia RA, así que un paquete para un
+destino que no es del laboratorio (por ejemplo, 8.8.8.8 desde PC1) iba de RB a
+RA, de RA a RB, y así hasta agotar el TTL: un bucle de encaminamiento. Lo
+vimos con `traceroute -n 8.8.8.8` desde PC1, donde 10.2.0.1 (RB) y 10.1.0.1
+(RA) se alternaban hasta el final.
+
+Por eso RA tiene una ruta concreta por cada red que está detrás de RB y
+ninguna por defecto. Con un destino de fuera del laboratorio, RA no encuentra
+ruta, descarta el paquete y responde con ICMP *destination unreachable*, que
+`traceroute` marca con `!N`. Es la prueba 4 del plan de pruebas:
+
+```
+[OK] pc1       traceroute 8.8.8.8: RA responde 'red inalcanzable' (sin bucle)
+       1  10.0.1.1  0.004 ms
+       2  10.2.0.1  0.001 ms
+       3  10.1.0.1  0.001 ms !N
+```
 
 ## 4.4 El script `despliegue.py`: estructura general
 
@@ -983,8 +1086,13 @@ es la «dirección del anfitrión» en esa red.
 
 ```python
 CONTENEDORES = {
+    # RA es el borde del laboratorio: rutas concretas hacia RB, sin ruta por
+    # defecto (con una por defecto hacia RB, como RB tiene la suya hacia RA, un
+    # destino de fuera del laboratorio rebotaría entre los dos hasta agotar el TTL)
     "ra": ("router", {"srv": "10.100.0.1", "ab": "10.1.0.1", "prof": "10.200.0.1"},
-           [("0.0.0.0/0", "10.1.0.2")]),
+           [("10.0.1.0/24", "10.1.0.2"), ("10.0.2.0/24", "10.1.0.2"),
+            ("10.0.3.0/24", "10.1.0.2"), ("10.0.4.0/24", "10.1.0.2"),
+            ("10.2.0.0/29", "10.1.0.2"), ("10.3.0.0/29", "10.1.0.2")]),
     "rb": ("router", {"ab": "10.1.0.2", "bc": "10.2.0.1", "bd": "10.3.0.1"},
            [("0.0.0.0/0", "10.1.0.1"),
             ("10.0.1.0/24", "10.2.0.2"), ("10.0.2.0/24", "10.2.0.2"),
@@ -1200,6 +1308,7 @@ networks:
     driver_opts:
       com.docker.network.bridge.name: dk-ab
       com.docker.network.bridge.inhibit_ipv4: 'true'
+      com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected
     ipam:
       config:
       - subnet: 10.1.0.0/29
@@ -1213,8 +1322,22 @@ networks:
 | `name` | Nombre de la red en Docker (`docker network ls`) |
 | `com.docker.network.bridge.name` | Nombre del puente en el anfitrión. Sin esta opción sería `br-<id>`. Con `dk-ab` se reconoce en `ip link` o en `tcpdump -i dk-ab`. |
 | `com.docker.network.bridge.inhibit_ipv4` | El puente no recibe la dirección de la puerta de enlace: el anfitrión no está en esta red (apartado 4.2.4). La red `prof` no lleva esta opción. |
+| `com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected` | Desactiva la protección que añade Docker 28 (se explica abajo). Va en todas las redes. |
 | `ipam.config` | Subred y puerta de enlace de la red |
 | `labels` | Descripción, visible con `docker network inspect` |
+
+**La protección de Docker 28 y `nat-unprotected`.** Desde la versión 28, Docker
+añade en la tabla `raw` de iptables una regla por contenedor del tipo
+`-d 10.2.0.1 ! -i dk-bc -j DROP`: descarta los paquetes dirigidos a la
+dirección de un contenedor que no llegan por el puente de su red. Protege los
+contenedores de equipos de otras redes, pero aquí rompe el encaminamiento,
+porque eso es justo lo que hacen los routers. Por ejemplo, un ping de RA a
+10.2.0.1 (RB en el enlace con RC) llega a RB por el enlace RA-RB, es decir, por
+`dk-ab`, y como `br_netfilter` hace pasar por iptables las tramas de los
+puentes, la regla lo descartaba. Con la opción `nat-unprotected` Docker no pone
+esas reglas en la red. Docker 28.0 y 28.1 ponen las reglas pero aún no admiten
+la opción: sólo en ese caso, el script desactiva `bridge-nf-call-iptables`
+hasta destruir la red (apartado 4.6.2).
 
 ### 4.5.2 Los routers: `frr.conf`, `vtysh.conf` y `arranque.sh`
 
@@ -1392,28 +1515,63 @@ def comprobar_anfitrion():
     for linea in sh(["ip", "-o", "-4", "addr"], capture=True).stdout.splitlines():
         campos = linea.split()
         if f"{ANFITRION}/" in linea and campos[1] != puente("prof"):
-            sys.exit(f"{ANFITRION} ya está en {campos[1]} (¿red de la práctica 2?). ...")
+            sys.exit(f"{ANFITRION} ya está en {campos[1]} (¿red de la práctica 2?). "
+                     "Elimínela antes: cd 2_Practica/2_Parte/codigo && sudo ./despliegue.py destruir")
+    # LXC (parte 1) usa 10.0.3.0/24 en lxcbr0, la misma subred que la RED 3: la
+    # ruta del laboratorio sustituiría a la de LXC y la de LXC taparía la RED 3
+    rutas = sh(["ip", "-o", "-4", "route", "show", REDES["red3"][0]], capture=True).stdout
+    if " dev lxcbr0 " in rutas:
+        sys.exit("LXC (parte 1) usa 10.0.3.0/24, la subred de la RED 3. Destruya los "
+                 "contenedores y pare su red antes: sudo systemctl stop lxc-net")
 ```
 
-Antes de desplegar, comprueba que la dirección del PC Profesor (10.200.0.2)
-no esté ya en otra interfaz. Eso pasa si sigue desplegada la red de la
-práctica 2, que usa la misma dirección en el puente de KVM. Si estuviera,
-Docker no podría crear la red `prof` o el tráfico iría a la red equivocada.
+Antes de desplegar hace dos comprobaciones:
+
+- Que la dirección del PC Profesor (10.200.0.2) no esté ya en otra interfaz.
+  Eso pasa si sigue desplegada la red de la práctica 2, que usa la misma
+  dirección en el puente de KVM. Si estuviera, Docker no podría crear la red
+  `prof` o el tráfico iría a la red equivocada.
+- Que no esté en marcha la red de LXC de la parte 1, que usa 10.0.3.0/24, la
+  subred de la RED 3. Si lo estuviera, la ruta del laboratorio hacia la RED 3
+  sustituiría a la de `lxcbr0` (y LXC perdería la suya), o la de LXC taparía
+  la RED 3.
 
 ### 4.6.2 `configurar_anfitrion` y `limpiar_anfitrion`
 
 ```python
 def configurar_anfitrion():
+    info("Configurando el anfitrión como PC Profesor (10.200.0.2) con rutas vía RA")
     for red, (subred, _, anfitrion) in REDES.items():
         if red == "prof":
             continue
+        # Docker < 25 ignora inhibit_ipv4: se quita aquí la dirección del anfitrión
         r = sh(["ip", "-o", "-4", "addr", "show", "dev", puente(red)], check=False, capture=True)
         if anfitrion in r.stdout:
-            sh(["ip", "addr", "del", f"{anfitrion}/{...prefixlen}", "dev", puente(red)], check=False)
+            sh(["ip", "addr", "del", f"{anfitrion}/{ipaddress.ip_network(subred).prefixlen}",
+                "dev", puente(red)], check=False)
+            log.info("quitada %s de %s", anfitrion, puente(red))
         sh(["ip", "route", "replace", subred, "via", PASARELA_ANFITRION])
-    p = Path("/proc/sys/net/bridge/bridge-nf-call-iptables")
-    if p.exists():
-        p.write_text("0\n")
+        log.info("ruta %-14s via %s", subred, PASARELA_ANFITRION)
+    # Docker 28.0 y 28.1 ponen las reglas raw pero no admiten nat-unprotected:
+    # sólo entonces se deja que el tráfico de los puentes no pase por iptables
+    # (y se restaura al destruir)
+    raw = sh(["iptables", "-t", "raw", "-S", "PREROUTING"], check=False, capture=True).stdout
+    if any(f"! -i {puente(r)} " in raw for r in REDES) and BRIDGE_NF.exists():
+        if not BRIDGE_NF_ORIGINAL.exists():
+            BRIDGE_NF_ORIGINAL.write_text(BRIDGE_NF.read_text())
+        BRIDGE_NF.write_text("0\n")
+        log.warning("Docker filtra el tráfico entre redes de los routers y no admite "
+                    "nat-unprotected: bridge-nf-call-iptables=0 hasta destruir")
+
+
+def limpiar_anfitrion():
+    for red, (subred, _, _) in REDES.items():
+        if red != "prof":
+            sh(["ip", "route", "del", subred, "via", PASARELA_ANFITRION],
+               check=False, capture=True)
+    if BRIDGE_NF_ORIGINAL.exists():
+        BRIDGE_NF.write_text(BRIDGE_NF_ORIGINAL.read_text())
+        BRIDGE_NF_ORIGINAL.unlink()
 ```
 
 Para cada red del laboratorio, salvo `prof`:
@@ -1424,15 +1582,14 @@ Para cada red del laboratorio, salvo `prof`:
 2. Añade la ruta `ip route replace <subred> via 10.200.0.1`. `replace` crea la
    ruta o la sustituye si ya existe, así que se puede repetir sin error.
 
-Después pone `bridge-nf-call-iptables` a 0. Docker carga el módulo
-`br_netfilter`, y con él las tramas que cruzan un puente (de un contenedor a
-otro de la misma red) pasan también por el iptables del anfitrión. Ahí están
-las reglas de Docker, pensadas para contenedores normales y no para routers
-que reenvían tráfico de otras redes. Con el valor 0, los puentes `dk-*` se
-comportan como switches normales y el encaminamiento lo hacen sólo los
-routers.
-
-`limpiar_anfitrion` borra esas 8 rutas al destruir la red.
+Después mira si Docker ha puesto las reglas de la tabla `raw` del apartado
+4.5.1 (`! -i dk-...`). Con Docker 28.2 o posterior no las pone, porque las
+redes llevan `nat-unprotected`, y no hace nada más. Con Docker 28.0 y 28.1, que
+ponen las reglas pero no admiten esa opción, guarda el valor de
+`bridge-nf-call-iptables` en `.bridge-nf-original` y lo pone a 0: así las
+tramas de los puentes no pasan por iptables y las reglas no las descartan.
+`limpiar_anfitrion` borra las 8 rutas al destruir la red y, si se cambió,
+restaura el valor original de `bridge-nf-call-iptables`.
 
 ### 4.6.3 `crear`
 
@@ -1462,7 +1619,7 @@ estén todos o se agote el tiempo:
 
 | Papel | Condición de «listo» |
 |---|---|
-| Router | Tiene ruta por defecto: FRR ya ha aplicado `frr.conf` (la de Docker se borró al arrancar) |
+| Router | Tiene alguna ruta de FRR en el kernel (`proto 196` o `proto static`): FRR ya ha aplicado `frr.conf`. No vale buscar la ruta por defecto, porque RA no tiene |
 | Servidor | Responde a `wget http://127.0.0.1:3000/` desde dentro |
 | PC | Tiene `default via` (ha ejecutado su orden de arranque) |
 
@@ -1471,7 +1628,8 @@ Así, al terminar `crear`, la red está de verdad operativa y se puede lanzar
 
 ### 4.6.4 Secuencia completa del despliegue
 
-1. Se comprueba que 10.200.0.2 está libre y se generan los ficheros.
+1. Se comprueba que 10.200.0.2 está libre y que LXC no usa 10.0.3.0/24, y se
+   generan los ficheros.
 2. Compose crea las 9 redes del laboratorio, cada una con su puente `dk-*`
    (`dk-prof` recibe la dirección 10.200.0.2), y la red por defecto
    `lab3103_default`, donde va fluentd.
@@ -1481,8 +1639,9 @@ Así, al terminar `crear`, la red está de verdad operativa y se puede lanzar
    Docker, arrancan FRR y aplican sus rutas, y el servidor, que pone su ruta y
    lanza node. Sus registros empiezan a llegar a fluentd. Los PCs (que no
    dependen de fluentd) arrancan en paralelo y ponen su ruta.
-6. El script quita las direcciones sobrantes del anfitrión (si las hay), le
-   añade las 8 rutas vía RA y desactiva `bridge-nf-call-iptables`.
+6. El script quita las direcciones sobrantes del anfitrión (si las hay) y le
+   añade las 8 rutas vía RA (y, sólo con Docker 28.0 o 28.1, desactiva
+   `bridge-nf-call-iptables`).
 7. `esperar` confirma que todo está listo y `estado` lo muestra.
 
 ### 4.6.5 `estado`, `consola`, `logs` y `destruir`
@@ -1608,7 +1767,7 @@ $ sudo ./despliegue.py crear
 $ sudo ./despliegue.py probar --informe /tmp/pruebas_docker.txt
 ```
 
-`probar` ejecuta 40 pruebas en cinco bloques y, con `--informe`, guarda el
+`probar` ejecuta 41 pruebas en seis bloques y, con `--informe`, guarda el
 resultado con el detalle de cada una (traceroutes y tablas de rutas):
 
 | Bloque | Qué se prueba | Pruebas | Qué demuestra |
@@ -1616,8 +1775,9 @@ resultado con el detalle de cada una (traceroutes y tablas de rutas):
 | 1 | Ping del anfitrión a las 17 direcciones de los contenedores, `GET /` y `GET /record` al servidor | 19 | El anfitrión llega a todo el laboratorio y al servicio web, que además escribe datos |
 | 2 | `traceroute` del anfitrión a cada PC | 4 | Los paquetes siguen el camino de las tablas: RA, RB, RC o RD |
 | 3 | Desde cada contenedor: ping a las 18 direcciones (incluido el anfitrión) y `wget` del servidor web | 9 | Conectividad global, en todos los sentidos, y acceso web desde las máquinas inferiores |
-| 4 | `show ip route` en cada router; debe haber rutas `S>*` | 4 | FRR ha instalado las rutas estáticas en el kernel |
-| 5 | Registros de cada router en `logs/frr/` | 4 | fluentd guarda los datos de FRR en la ruta indicada |
+| 4 | `traceroute` de PC1 a 8.8.8.8, un destino de fuera del laboratorio | 1 | No hay bucles: RA aparece una sola vez y responde que la red es inalcanzable (apartado 4.3.3) |
+| 5 | `show ip route` en cada router; debe haber rutas `S>*` | 4 | FRR ha instalado las rutas estáticas en el kernel |
+| 6 | Registros de cada router en `logs/frr/` | 4 | fluentd guarda los datos de FRR en la ruta indicada |
 
 Detalles de implementación:
 
@@ -1625,12 +1785,12 @@ Detalles de implementación:
   (`prueba_contenedor()`) que hace los 18 pings y el `wget` y devuelve una
   línea con el número de aciertos, el resultado web y las direcciones que
   fallan. Así cada contenedor es una sola llamada a `docker exec`, y no 19.
-- El bloque 5 espera 6 s antes de mirar los ficheros, porque fluentd vuelca
+- El bloque 6 espera 6 s antes de mirar los ficheros, porque fluentd vuelca
   cada 5 s.
 - El código de salida es 0 sólo si pasan todas las pruebas, así que `probar`
   también sirve en un script.
 
-Resultado en nuestro equipo, **40 de 40**:
+Resultado en nuestro equipo, **41 de 41**:
 
 ![](3_Practica/2_Parte/documentacion/capturas/docker_crear_probar.png){width="62%"}
 
@@ -1638,23 +1798,27 @@ El informe completo está en
 `3_Practica/2_Parte/documentacion/salidas/pruebas_docker.txt`. Un extracto:
 
 ```
-Plan de pruebas (Docker) - 2026-11-30 17:44:28
-Resultado: 40/40 pruebas correctas
+Plan de pruebas (Docker) - 2026-12-31 09:24:53
+Resultado: 41/41 pruebas correctas
 
 [OK] anfitrion ping 10.100.0.1   (ra)
 ...
 [OK] anfitrion HTTP GET http://10.100.0.11:3000/ -> 200
 [OK] anfitrion HTTP GET /record (escritura de datos)
 [OK] anfitrion traceroute 10.0.1.10
-       1  10.200.0.1  0.420 ms
-       2  10.1.0.2  0.391 ms
-       3  10.2.0.2  0.363 ms
-       4  10.0.1.10  0.332 ms
+       1  10.200.0.1  0.648 ms
+       2  10.1.0.2  0.598 ms
+       3  10.2.0.2  0.555 ms
+       4  10.0.1.10  0.514 ms
 ...
 [OK] ra        18/18 IPs, web=200
 [OK] rb        18/18 IPs, web=200
 ...
 [OK] pc4       18/18 IPs, web=200
+[OK] pc1       traceroute 8.8.8.8: RA responde 'red inalcanzable' (sin bucle)
+       1  10.0.1.1  0.004 ms
+       2  10.2.0.1  0.001 ms
+       3  10.1.0.1  0.001 ms !N
 ```
 
 Los contenedores en marcha, con fluentd en estado `healthy`:
@@ -1701,7 +1865,8 @@ Además de lo mínimo que pide el enunciado:
   *informational*.
 - **Reinicio automático** de todos los contenedores (`restart:
   unless-stopped`).
-- **Plan de pruebas automático** de 40 pruebas, con informe.
+- **Plan de pruebas automático** de 41 pruebas, con informe, que comprueba
+  también que no haya bucles de encaminamiento.
 - **Generación completa desde el plan de numeración**: para cambiar
   direcciones o rutas basta con editar dos diccionarios.
 - **Imágenes con versión fija**, para que el despliegue sea reproducible.
@@ -1723,7 +1888,10 @@ Además de lo mínimo que pide el enunciado:
 | El servidor terminaba con `EADDRINUSE` | `npm start` abre el puerto dos veces | `node app.js` |
 | Sin Internet no se puede construir la imagen | El `Dockerfile` clona de GitHub e instala de npm | Opción `--sin-construir` |
 | Error si la red de la práctica 2 estaba desplegada | Ambas usan 10.200.0.2 | `comprobar_anfitrion` avisa antes de empezar |
-| Las reglas de Docker podrían filtrar el tráfico entre contenedores | `br_netfilter` pasa las tramas por iptables | `bridge-nf-call-iptables = 0` |
+| Con Docker 28, los pings a las direcciones de los routers en otras redes fallaban | Reglas de la tabla `raw` que descartan los paquetes que no llegan por la red del contenedor | `gateway_mode_ipv4: nat-unprotected` en las redes (y `bridge-nf-call-iptables = 0` sólo con Docker 28.0 y 28.1) |
+| Un destino de fuera del laboratorio rebotaba entre RA y RB hasta agotar el TTL | RA y RB tenían cada uno su ruta por defecto hacia el otro | RA con rutas concretas hacia RB y sin ruta por defecto (apartado 4.3.3) |
+| `esperar` no daba nunca por listo a RA | Buscaba la ruta por defecto, que RA ya no tiene | Comprobar que hay rutas de FRR en el kernel (`proto 196`) |
+| LXC y el laboratorio se quitaban la ruta de 10.0.3.0/24 | La red de LXC es la misma subred que la RED 3 | `comprobar_anfitrion` se niega a desplegar si `lxcbr0` tiene esa ruta |
 
 
 # 5. Parte 3: Kubernetes
@@ -1830,9 +1998,10 @@ pods_listos() { kubectl wait --for=condition=Ready pod -l "$1" --timeout=180s >/
 ```
 
 - Aquí **no** se usa `set -e`, a diferencia de la parte 1. Algunas órdenes
-  fallan a propósito y el script debe seguir: en la actividad 4, `kubectl
-  rollout status --timeout=5s` termina con error porque la actualización se ha
-  detenido, y eso es precisamente lo que se quiere mostrar.
+  pueden fallar sin que el resto de la actividad pierda sentido, y el script
+  debe seguir: por ejemplo, `kubectl rollout status` termina con error si se
+  agota su tiempo (la primera vez, mientras se descargan las imágenes), o
+  `diff` devuelve 1 cuando los ficheros son distintos, que es lo normal.
 - `cd .../manifiestos`: los YAML se nombran sin ruta.
 - `MINIKUBE_IN_STYLE=false` quita los emojis de la salida de minikube.
 - `ejecutar` imprime la orden en verde, con un `$` delante, y la ejecuta.
@@ -2259,6 +2428,8 @@ ReplicaSets casi nunca se usan directamente. Es lo que se ve en la actividad
 ### 5.7.1 El manifiesto
 
 ```yaml
+# Actividades 4 y 5: Deployment con 3 réplicas (versión 1: nginx:alpine).
+# La anotación change-cause queda en el historial (kubectl rollout history).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -2267,6 +2438,8 @@ metadata:
     kubernetes.io/change-cause: "Versión 1: imagen nginx:alpine"
 spec:
   replicas: 3
+  # un pod nuevo sólo cuenta como disponible si sigue listo 10 s: si falla al
+  # arrancar, la actualización se detiene y se conservan las réplicas antiguas
   minReadySeconds: 10
   selector:
     matchLabels:
@@ -2279,6 +2452,8 @@ spec:
       containers:
         - name: web
           image: nginx:alpine
+          ports:
+            - containerPort: 80
 ```
 
 | Campo | Significado |
@@ -2287,6 +2462,7 @@ spec:
 | `replicas: 3` | Tres réplicas |
 | `minReadySeconds: 10` | Un pod nuevo sólo cuenta como **disponible** si sigue listo durante 10 s (se explica abajo) |
 | `selector` y `template` | Como en el ReplicaSet |
+| `ports: containerPort: 80` | Documenta el puerto en el que escucha el contenedor (nginx y, en las versiones 2 y 3, Python) |
 
 Las anotaciones son como las etiquetas, pero no sirven para seleccionar: son
 información para personas o herramientas. Antes se usaba `kubectl apply
@@ -2335,25 +2511,7 @@ avanza así:
 Si el pod nuevo nunca llega a estar disponible, el paso 3 nunca ocurre: la
 actualización se detiene y los 3 pods antiguos siguen dando servicio.
 
-### 5.7.3 Qué le pasa a la imagen de Python
-
-Se cambian la imagen y la anotación (se omite el cambio del comentario
-inicial):
-
-```
-$ diff 4-deployment-v1.yaml 4-deployment-v2.yaml
-8c8
-<     kubernetes.io/change-cause: "Versión 1: imagen nginx:alpine"
----
->     kubernetes.io/change-cause: "Versión 2: imagen python:3.6-alpine"
-24c24
-<           image: nginx:alpine
----
->           image: python:3.6-alpine
-
-$ kubectl apply -f 4-deployment-v2.yaml
-deployment.apps/web configured
-```
+### 5.7.3 Qué le pasa a la imagen de Python tal cual
 
 La imagen `python:3.6-alpine` no tiene ningún servicio. Su orden por defecto es
 `python3`, el intérprete interactivo. En un pod no tiene un teclado conectado
@@ -2370,7 +2528,8 @@ El contenedor de Python está en marcha unos milisegundos, así que, sin
 actualización. Con `minReadySeconds: 10` tiene que seguir listo 10 segundos
 seguidos, y nunca lo consigue.
 
-Resultado (tras esperar 30 s):
+Esto es lo que pasó en nuestra primera prueba, cuando el manifiesto sólo
+cambiaba la imagen (tras esperar 30 s):
 
 ```
 $ kubectl rollout status deployment/web --timeout=5s
@@ -2401,39 +2560,34 @@ Events:
 
 Cómo se lee:
 
-- **Eventos del Deployment** (son «los logs» de la actualización): primero
-  escaló el ReplicaSet de nginx (`web-9bd756c7f`) de 0 a 3. Al actualizar,
-  creó el de Python (`web-5f768bb997`) y lo escaló de 0 a 1. No hay más
-  eventos: nunca ha reducido el de nginx.
+- **Eventos del Deployment**: primero escaló el ReplicaSet de nginx
+  (`web-9bd756c7f`) de 0 a 3. Al actualizar, creó el de Python
+  (`web-5f768bb997`) y lo escaló de 0 a 1. No hay más eventos: nunca redujo el
+  de nginx.
 - **ReplicaSets**: el nuevo quiere 1 pod y tiene 0 listos; el antiguo
   mantiene sus 3.
 - **Pods**: el de Python está `Completed` con 2 reinicios; los 3 de nginx
   siguen `Running`.
 - **`rollout status`**: se queda esperando con «1 out of 3 new replicas have
-  been updated». Con `--timeout=5s` termina con error, que es lo esperado.
+  been updated».
 
-La actualización se ha quedado **detenida a propósito**: Kubernetes no
-retira la versión que funciona hasta que la nueva demuestra que funciona. El
-servicio no se ha interrumpido. Si nadie hace nada, a los 10 minutos
-(`progressDeadlineSeconds`, 600 s por defecto) el Deployment marca la
-condición `Progressing=False` con el motivo `ProgressDeadlineExceeded`. Pero
-no vuelve atrás solo: eso hay que hacerlo con `rollout undo` (actividad 5).
+La actualización se quedó **detenida**: Kubernetes no retira la versión que
+funciona hasta que la nueva demuestra que funciona, y el servicio no se
+interrumpió. Si nadie hace nada, a los 10 minutos (`progressDeadlineSeconds`,
+600 s por defecto) el Deployment marca la condición `Progressing=False` con el
+motivo `ProgressDeadlineExceeded`, pero no vuelve atrás solo.
 
-Otras fuentes de información sobre la actualización:
-
-```
-$ kubectl rollout history deployment/web          # revisiones y su anotación
-$ kubectl get events --sort-by=.lastTimestamp     # todos los eventos del espacio de nombres
-$ kubectl describe pod web-5f768bb997-6trm2       # Last State: Terminated, Reason: Completed,
-                                                  # Exit Code: 0; evento "Back-off restarting failed container"
-$ kubectl logs web-5f768bb997-6trm2               # vacío: python3 termina sin escribir nada
-```
+Es un buen ejemplo de la protección del Deployment, pero no cumple lo que pide
+el enunciado: la actualización nunca termina y no hay ningún registro que
+mirar (`kubectl logs` del pod de Python está vacío). Además, sin
+`minReadySeconds` el resultado es peor, como muestra el experimento
+siguiente.
 
 ### 5.7.4 Experimento: la misma actualización sin `minReadySeconds`
 
-En nuestra primera ejecución, el Deployment no tenía `minReadySeconds`, y el
-resultado fue muy distinto. Esta es la salida real, sin las líneas repetidas
-de `rollout status` y con los eventos abreviados:
+En una ejecución anterior, el Deployment no tenía `minReadySeconds`. Esta es
+la salida real, sin las líneas repetidas de `rollout status` y con los
+eventos abreviados:
 
 ```
 $ kubectl rollout status deployment/web --timeout=45s
@@ -2462,12 +2616,73 @@ Events:
 Cada pod de Python aparecía `Running` un instante y Kubernetes lo contaba como
 disponible. La actualización «terminó con éxito»: los 3 nginx se retiraron y
 quedaron 3 pods de Python que se reinician sin parar. **Nos quedamos sin
-servicio.**
+servicio.** Por eso en producción se usan sondas de disponibilidad y
+`minReadySeconds`: sin ellas, el Deployment no puede saber si la versión nueva
+funciona de verdad.
 
-Este experimento muestra por qué en producción se usan sondas de
-disponibilidad (*readiness probes*) y `minReadySeconds`: sin ellas, el
-Deployment no puede saber si la versión nueva funciona de verdad. Por eso los
-manifiestos definitivos incluyen `minReadySeconds: 10`.
+### 5.7.5 La solución: un servicio en la imagen de Python
+
+Para que la versión 2 sea una versión que funciona, el contenedor de Python
+tiene que hacer algo que dure, como nginx. La biblioteca estándar de Python
+trae un servidor web, `http.server`, así que basta con indicar la orden del
+contenedor (`command`): `python -u -m http.server 80` sirve el directorio de
+trabajo en el puerto 80, el mismo de nginx. `-u` desactiva el *buffer* de la
+salida, para que su registro aparezca enseguida en `kubectl logs`. Este es el
+cambio completo:
+
+```
+$ diff 4-deployment-v1.yaml 4-deployment-v2.yaml
+1c1
+< # Actividades 4 y 5: Deployment con 3 réplicas (versión 1: nginx:alpine).
+---
+> # Actividades 4 y 5: Deployment con 3 réplicas (versión 2: python:3.6-alpine).
+8c8
+<     kubernetes.io/change-cause: "Versión 1: imagen nginx:alpine"
+---
+>     kubernetes.io/change-cause: "Versión 2: imagen python:3.6-alpine"
+24c24,27
+<           image: nginx:alpine
+---
+>           image: python:3.6-alpine
+>           # la imagen de python sólo trae el intérprete, que sin terminal termina
+>           # al momento: el contenedor sirve una web en el 80, como nginx
+>           command: ["python", "-u", "-m", "http.server", "80"]
+```
+
+Con este cambio, la actualización se completa siguiendo los pasos del
+apartado 5.7.2. La actividad 4 de `actividades.sh` lo muestra con estas
+órdenes:
+
+```
+$ kubectl apply -f 4-deployment-v2.yaml
+$ kubectl rollout status deployment/web --timeout=300s
+$ kubectl get rs -l app=web
+$ kubectl get pods -l app=web
+$ kubectl describe deployment web | sed -n '/^Events/,$p'
+$ kubectl logs deployment/web
+```
+
+Qué se ve en cada una:
+
+- **`rollout status`** avanza de réplica en réplica («1 out of 3 new replicas
+  have been updated», «2 out of 3»..., «1 old replicas are pending
+  termination») hasta «successfully rolled out». Cada paso tarda algo más de
+  10 s, por `minReadySeconds`.
+- **ReplicaSets**: el nuevo (Python) tiene 3 pods deseados y listos, y el
+  antiguo (nginx) se queda con 0. El antiguo no se borra: es la revisión 1 del
+  historial.
+- **Pods**: los 3 son del ReplicaSet nuevo y están `Running`, sin reinicios.
+- **Eventos del Deployment** (son «los logs» de la actualización): se alternan
+  «Scaled up replica set web-<nuevo>» y «Scaled down replica set web-<antiguo>»,
+  de 1 en 1, hasta 3 y 0.
+- **`kubectl logs deployment/web`** muestra el registro de uno de los pods
+  nuevos: «Serving HTTP on 0.0.0.0 port 80», el arranque del servidor de
+  Python.
+
+En todo momento hay al menos 3 pods disponibles (`maxUnavailable` = 0): el
+servicio no se interrumpe durante la actualización.
+
+![](3_Practica/documentacion/capturas_memoria/k8s_4_actualizacion.png)
 
 ## 5.8 Actividad 5: python 3.7, historial y vuelta a la versión 1
 
@@ -2492,41 +2707,32 @@ $ diff 4-deployment-v2.yaml 5-deployment-v3.yaml
 >           image: python:3.7-alpine
 
 $ kubectl apply -f 5-deployment-v3.yaml
-deployment.apps/web configured
-
+$ kubectl rollout status deployment/web --timeout=300s
 $ kubectl get pods -l app=web
-NAME                  READY   STATUS      RESTARTS      AGE
-web-7f959768d-6mrbs   0/1     Completed   2 (20s ago)   20s
-web-9bd756c7f-7xnrh   1/1     Running     0             7m
-web-9bd756c7f-k7f9w   1/1     Running     0             7m
-web-9bd756c7f-phvmm   1/1     Running     0             7m
-
 $ kubectl rollout history deployment/web
-deployment.apps/web
+$ kubectl rollout history deployment/web --revision=2
+```
+
+Qué pasa:
+
+- Se crea un tercer ReplicaSet (revisión 3) y el Deployment sustituye los 3
+  pods de Python 3.6 por 3 de Python 3.7, de la misma forma progresiva que en
+  la actividad 4.
+- **El historial tiene las tres versiones, cada una con su anotación**:
+
+```
 REVISION  CHANGE-CAUSE
 1         Versión 1: imagen nginx:alpine
 2         Versión 2: imagen python:3.6-alpine
 3         Versión 3: imagen python:3.7-alpine
 ```
 
-Qué ha pasado:
+Kubernetes guarda el número de revisión en cada ReplicaSet (anotación
+`deployment.kubernetes.io/revision`) junto con la copia de `change-cause`.
+Con `kubectl rollout history deployment/web --revision=2` se ve la plantilla
+completa de esa revisión: la imagen `python:3.6-alpine` y su orden.
 
-- Se ha creado un tercer ReplicaSet (`web-7f959768d`, revisión 3), y su pod
-  tiene el mismo problema que el de python 3.6.
-- El pod de python 3.6 ya no está. Con `maxSurge` = 1 sólo puede haber 4 pods,
-  y ya había 4 (3 de nginx y 1 de python 3.6). Para crear el de python 3.7, el
-  controlador ha reducido a 0 el ReplicaSet de python 3.6, que no tenía
-  ningún pod disponible. A los de nginx, que sí están disponibles, no los
-  toca.
-- Los 3 pods de nginx siguen en marcha desde hace 7 minutos: el servicio no
-  se ha interrumpido en ningún momento.
-- **El historial tiene las tres versiones, cada una con su anotación.**
-  Kubernetes guarda el número de revisión en cada ReplicaSet (anotación
-  `deployment.kubernetes.io/revision`) junto con la copia de `change-cause`.
-  Con `kubectl rollout history deployment/web --revision=2` se ve la
-  plantilla completa de esa revisión.
-
-![](3_Practica/3_Parte/documentacion/capturas/k8s_5_historial.png)
+![](3_Practica/documentacion/capturas_memoria/k8s_5_historial.png)
 
 ### 5.8.2 Volver a la primera versión sin modificar el manifiesto
 
@@ -2538,38 +2744,34 @@ cause unexpected behavior on future 'kubectl apply' operations. Consider using '
 with your previous configuration file instead.
 deployment.apps/web rolled back
 
-$ kubectl rollout status deployment/web --timeout=180s
-deployment "web" successfully rolled out
-
-$ kubectl get pods -l app=web
-NAME                  READY   STATUS        RESTARTS      AGE
-web-7f959768d-6mrbs   0/1     Terminating   3 (24s ago)   38s
-web-9bd756c7f-7xnrh   1/1     Running       0             7m18s
-web-9bd756c7f-k7f9w   1/1     Running       0             7m18s
-web-9bd756c7f-phvmm   1/1     Running       0             7m18s
-
+$ kubectl rollout status deployment/web --timeout=300s
+$ kubectl get rs,pods -l app=web
 $ kubectl rollout history deployment/web
-deployment.apps/web
+```
+
+El aviso es el que dio kubectl en nuestra ejecución. El historial queda así:
+
+```
 REVISION  CHANGE-CAUSE
 2         Versión 2: imagen python:3.6-alpine
 3         Versión 3: imagen python:3.7-alpine
 4         Versión 1: imagen nginx:alpine
 ```
 
-![](3_Practica/3_Parte/documentacion/capturas/recortes/k8s_5_rollback.png)
+![](3_Practica/documentacion/capturas_memoria/k8s_5_rollback.png)
 
 **Qué hace `kubectl rollout undo --to-revision=1`:**
 
-1. Busca el ReplicaSet de la revisión 1 (`web-9bd756c7f`, el de nginx) y copia
-   su plantilla de pod, y su anotación `change-cause`, al Deployment. El
-   fichero YAML no se toca: el cambio se hace directamente sobre el objeto
-   del clúster.
+1. Busca el ReplicaSet de la revisión 1 (el de nginx) y copia su plantilla de
+   pod, y su anotación `change-cause`, al Deployment. El fichero YAML no se
+   toca: el cambio se hace directamente sobre el objeto del clúster.
 2. El controlador ve que la plantilla del Deployment coincide con la de un
    ReplicaSet que ya existe, y lo reutiliza en vez de crear otro.
-3. Ese ReplicaSet ya tiene sus 3 pods de nginx disponibles. Basta con reducir
-   a 0 el de python 3.7, así que la vuelta atrás es inmediata (`rollout
-   status` termina enseguida) y los pods de nginx ni siquiera se reinician:
-   siguen con su edad de 7m18s.
+3. Ese ReplicaSet tiene 0 pods desde la actividad 4, así que el Deployment lo
+   vuelve a escalar de 0 a 3 mientras reduce el de Python 3.7 de 3 a 0, con la
+   misma actualización progresiva: `rollout status` tarda unos 30 s y el
+   servicio no se interrumpe. Al final, `kubectl get deployment web -o
+   jsonpath='{...image}'` vuelve a mostrar `nginx:alpine`.
 4. En el historial, la revisión 1 desaparece y aparece como **revisión 4**. El
    número de revisión es del ReplicaSet, y ese ReplicaSet es ahora la versión
    más reciente. Su `CHANGE-CAUSE` sigue siendo «Versión 1: imagen
@@ -2584,10 +2786,10 @@ qué campos se han quitado del fichero. `rollout undo` cambia el Deployment sin
 actualizar esa anotación, así que se queda desfasada: dice «versión 3»
 mientras se ejecuta la versión 1. kubectl avisa de que un `apply` futuro
 podría comportarse de forma inesperada. En nuestro caso no es un problema,
-porque todos los manifiestos definen los mismos campos, y el enunciado pide
-expresamente no modificar el YAML. La alternativa que sugiere el aviso,
-`kubectl apply -f 4-deployment-v1.yaml`, también volvería a nginx sin
-modificar ningún fichero, y reutilizaría el mismo ReplicaSet.
+porque cada manifiesto es completo y el enunciado pide expresamente no
+modificar el YAML. La alternativa que sugiere
+el aviso, `kubectl apply -f 4-deployment-v1.yaml`, también volvería a nginx
+sin modificar ningún fichero, y reutilizaría el mismo ReplicaSet.
 
 ### 5.8.3 Conclusión de las actividades 4 y 5
 
@@ -2595,7 +2797,8 @@ Comparado con el ReplicaSet de la actividad 3, el Deployment:
 
 - actualiza los pods de forma **progresiva**, sin cortar el servicio;
 - **no retira la versión que funciona** si la nueva no llega a estar
-  disponible (con `minReadySeconds` o sondas);
+  disponible (con `minReadySeconds` o sondas), como vimos con la imagen de
+  Python sin servicio;
 - guarda un **historial anotado** de versiones;
 - permite **volver a cualquier versión** con una sola orden, sin tocar los
   manifiestos.
@@ -2656,12 +2859,13 @@ $ minikube delete                       # opcional: borra el clúster
 | Enunciado | `3_Practica/documentacion/enunciado/Practica_3_enunciado.pdf` |
 | LXC: contenedores y direcciones | `3_Practica/1_Parte/documentacion/capturas/lxc_estado.png` |
 | LXC: servidor web en el navegador | `3_Practica/1_Parte/documentacion/capturas/lxc_web.png` |
-| Docker: `crear` y `probar` (40/40) | `3_Practica/2_Parte/documentacion/capturas/docker_crear_probar.png` |
+| Docker: `crear` y `probar` (41/41) | `3_Practica/2_Parte/documentacion/capturas/docker_crear_probar.png` |
 | Docker: contenedores en marcha | `3_Practica/2_Parte/documentacion/capturas/docker_ps.png` |
 | Docker: servidor web desde el anfitrión | `3_Practica/2_Parte/documentacion/capturas/docker_web.png` |
 | Docker: informe completo de las pruebas | `3_Practica/2_Parte/documentacion/salidas/pruebas_docker.txt` |
 | Docker: registros de FRR guardados por fluentd | `3_Practica/2_Parte/documentacion/salidas/logs_fluentd_ra.txt` |
 | Kubernetes: actividades 1 a 5 | `3_Practica/3_Parte/documentacion/capturas/k8s_*.png` (recortadas en `recortes/`) |
+| Kubernetes: actividades 4 y 5 con los manifiestos definitivos | `3_Practica/documentacion/capturas_memoria/k8s_4_actualizacion.png`, `k8s_5_historial.png` y `k8s_5_rollback.png` |
 | Kubernetes: salida de la actividad 1 | `3_Practica/3_Parte/documentacion/salidas/k8s_actividad1.txt` |
 
 ## 6.2 Cómo se generan los documentos

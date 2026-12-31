@@ -52,7 +52,10 @@ sudo ./desplegar_lxc.sh destruir
 ```
 
 LXC usa la red 10.0.3.0/24, que coincide con la RED 3 del laboratorio: no
-despliegue a la vez la parte 2 (ni la red de la práctica 2).
+despliegue a la vez la parte 2 (ni la red de la práctica 2). El script evita
+que NetworkManager adopte `lxcbr0`, marca los contenedores para que arranquen
+con el PC y crea una unidad de systemd que repone las reglas de `DOCKER-USER`
+en cada arranque.
 
 ## Parte 2 – Red del laboratorio 3103 con Docker
 
@@ -60,7 +63,11 @@ Mismo plan de numeración que la práctica 2. Cada red es una red bridge de
 Docker (`dk-<red>`); los enlaces entre routers son /29 porque Docker reserva una
 dirección de cada red para el puente del anfitrión. El anfitrión es el PC
 Profesor (10.200.0.2) y llega al laboratorio a través de RA. Los registros de
-FRR (y del servidor web) se envían a fluentd y se guardan en `logs/`.
+FRR (y del servidor web) se envían a fluentd y se guardan en `logs/`. RA no
+tiene ruta por defecto (sólo rutas concretas hacia RB), para que un destino
+desconocido no rebote entre RA y RB, y las redes usan
+`gateway_mode_ipv4=nat-unprotected` para que Docker 28 o posterior no descarte
+el tráfico encaminado entre redes.
 
 ```bash
 cd 3_Practica/2_Parte/codigo
@@ -71,7 +78,8 @@ sudo ./despliegue.py consola rb        # vtysh en un router
 sudo ./despliegue.py destruir
 ```
 
-Requisitos: Docker con el plugin compose y `python3-yaml`.
+Requisitos: Docker con el plugin compose y `python3-yaml`. `probar` ejecuta 41
+pruebas.
 
 ## Parte 3 – Kubernetes
 
