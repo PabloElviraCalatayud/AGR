@@ -1,0 +1,110 @@
+# 05-pcs.yaml - Un PC en cada red de usuarios (RED 1 a RED 4).
+#
+# nicolaka/netshoot trae las herramientas del plan de validación: ping,
+# traceroute, curl, tcpdump, mtr... Cada PC añade la ruta hacia el resto del
+# laboratorio (10.0.0.0/14 y la red de servidores) por su router; su ruta por
+# defecto sigue siendo la del clúster.
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pc1
+  namespace: lab3103
+  labels:
+    app: lab3103
+    rol: pc
+  annotations:
+    k8s.v1.cni.cncf.io/networks: |
+      [
+        {"name": "red1", "interface": "red1", "ips": ["10.0.1.10/24"]}
+      ]
+spec:
+  terminationGracePeriodSeconds: 3
+  containers:
+    - name: pc
+      image: nicolaka/netshoot:v0.17
+      # rutas hacia el laboratorio por RC (10.0.1.1)
+      command: ["sh", "-c", "ip route replace 10.0.0.0/14 via 10.0.1.1 dev red1 &&
+                ip route replace 10.100.0.0/24 via 10.0.1.1 dev red1 &&
+                exec sleep infinity"]
+      securityContext:
+        capabilities:
+          add: ["NET_ADMIN", "NET_RAW"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pc2
+  namespace: lab3103
+  labels:
+    app: lab3103
+    rol: pc
+  annotations:
+    k8s.v1.cni.cncf.io/networks: |
+      [
+        {"name": "red2", "interface": "red2", "ips": ["10.0.2.10/24"]}
+      ]
+spec:
+  terminationGracePeriodSeconds: 3
+  containers:
+    - name: pc
+      image: nicolaka/netshoot:v0.17
+      # rutas hacia el laboratorio por RC (10.0.2.1)
+      command: ["sh", "-c", "ip route replace 10.0.0.0/14 via 10.0.2.1 dev red2 &&
+                ip route replace 10.100.0.0/24 via 10.0.2.1 dev red2 &&
+                exec sleep infinity"]
+      securityContext:
+        capabilities:
+          add: ["NET_ADMIN", "NET_RAW"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pc3
+  namespace: lab3103
+  labels:
+    app: lab3103
+    rol: pc
+  annotations:
+    k8s.v1.cni.cncf.io/networks: |
+      [
+        {"name": "red3", "interface": "red3", "ips": ["10.0.3.10/24"]}
+      ]
+spec:
+  terminationGracePeriodSeconds: 3
+  containers:
+    - name: pc
+      image: nicolaka/netshoot:v0.17
+      # rutas hacia el laboratorio por RD (10.0.3.1)
+      command: ["sh", "-c", "ip route replace 10.0.0.0/14 via 10.0.3.1 dev red3 &&
+                ip route replace 10.100.0.0/24 via 10.0.3.1 dev red3 &&
+                exec sleep infinity"]
+      securityContext:
+        capabilities:
+          add: ["NET_ADMIN", "NET_RAW"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pc4
+  namespace: lab3103
+  labels:
+    app: lab3103
+    rol: pc
+  annotations:
+    k8s.v1.cni.cncf.io/networks: |
+      [
+        {"name": "red4", "interface": "red4", "ips": ["10.0.4.10/24"]}
+      ]
+spec:
+  terminationGracePeriodSeconds: 3
+  containers:
+    - name: pc
+      image: nicolaka/netshoot:v0.17
+      # rutas hacia el laboratorio por RD (10.0.4.1)
+      command: ["sh", "-c", "ip route replace 10.0.0.0/14 via 10.0.4.1 dev red4 &&
+                ip route replace 10.100.0.0/24 via 10.0.4.1 dev red4 &&
+                exec sleep infinity"]
+      securityContext:
+        capabilities:
+          add: ["NET_ADMIN", "NET_RAW"]

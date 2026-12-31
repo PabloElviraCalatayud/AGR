@@ -1,0 +1,9 @@
+# 01-namespace.yaml - Espacio de nombres del laboratorio 3103.
+# Todos los objetos de la práctica viven aquí: destruir el laboratorio es
+# borrar este espacio de nombres.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lab3103
+  labels:
+    practica: agr-4

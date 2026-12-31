@@ -1,0 +1,183 @@
+# 02-redes.yaml - Las ocho redes del laboratorio como NetworkAttachmentDefinition.
+#
+# Cada NAD es una red de nivel 2 que Multus añade a los pods que la piden en su
+# anotación k8s.v1.cni.cncf.io/networks. La implementa el plugin CNI "bridge":
+# un puente de Linux en el nodo, al que se conecta un extremo de un par veth por
+# cada pod (el otro extremo es la interfaz del pod).
+#   - Enlaces entre routers y red de servidores: un puente para cada red.
+#   - RED 1 a RED 4: los "switch con VLAN" del dibujo son un único puente,
+#     lab-lan, con una VLAN por red (10, 20, 30 y 40). Los puertos son de acceso
+#     (sin etiquetar) y cada uno sólo pertenece a la VLAN de su red, así que las
+#     cuatro redes comparten switch pero no se ven entre sí a nivel 2.
+# Direcciones: IPAM "static" con la capacidad "ips": cada pod fija su dirección en
+# la anotación, como en el plan de numeración. Ningún puente tiene dirección en
+# el nodo (isGateway false) ni hace NAT (ipMasq false): el tráfico entre redes lo
+# encaminan los routers.
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: srv
+  namespace: lab3103
+  annotations:
+    descripcion: "Red de servidores (RA y servidor web): 10.100.0.0/24"
+spec:
+  config: |
+    {
+      "cniVersion": "1.0.0",
+      "name": "srv",
+      "type": "bridge",
+      "bridge": "lab-srv",
+      "isGateway": false,
+      "ipMasq": false,
+      "ipam": { "type": "static" },
+      "capabilities": { "ips": true }
+    }
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: ab
+  namespace: lab3103
+  annotations:
+    descripcion: "Enlace RA-RB: 10.1.0.0/30"
+spec:
+  config: |
+    {
+      "cniVersion": "1.0.0",
+      "name": "ab",
+      "type": "bridge",
+      "bridge": "lab-ab",
+      "isGateway": false,
+      "ipMasq": false,
+      "ipam": { "type": "static" },
+      "capabilities": { "ips": true }
+    }
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: bc
+  namespace: lab3103
+  annotations:
+    descripcion: "Enlace RB-RC: 10.2.0.0/30"
+spec:
+  config: |
+    {
+      "cniVersion": "1.0.0",
+      "name": "bc",
+      "type": "bridge",
+      "bridge": "lab-bc",
+      "isGateway": false,
+      "ipMasq": false,
+      "ipam": { "type": "static" },
+      "capabilities": { "ips": true }
+    }
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: bd
+  namespace: lab3103
+  annotations:
+    descripcion: "Enlace RB-RD: 10.3.0.0/30"
+spec:
+  config: |
+    {
+      "cniVersion": "1.0.0",
+      "name": "bd",
+      "type": "bridge",
+      "bridge": "lab-bd",
+      "isGateway": false,
+      "ipMasq": false,
+      "ipam": { "type": "static" },
+      "capabilities": { "ips": true }
+    }
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: red1
+  namespace: lab3103
+  annotations:
+    descripcion: "RED 1 (RC), VLAN 10: 10.0.1.0/24"
+spec:
+  config: |
+    {
+      "cniVersion": "1.0.0",
+      "name": "red1",
+      "type": "bridge",
+      "bridge": "lab-lan",
+      "vlan": 10,
+      "preserveDefaultVlan": false,
+      "isGateway": false,
+      "ipMasq": false,
+      "ipam": { "type": "static" },
+      "capabilities": { "ips": true }
+    }
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: red2
+  namespace: lab3103
+  annotations:
+    descripcion: "RED 2 (RC), VLAN 20: 10.0.2.0/24"
+spec:
+  config: |
+    {
+      "cniVersion": "1.0.0",
+      "name": "red2",
+      "type": "bridge",
+      "bridge": "lab-lan",
+      "vlan": 20,
+      "preserveDefaultVlan": false,
+      "isGateway": false,
+      "ipMasq": false,
+      "ipam": { "type": "static" },
+      "capabilities": { "ips": true }
+    }
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: red3
+  namespace: lab3103
+  annotations:
+    descripcion: "RED 3 (RD), VLAN 30: 10.0.3.0/24"
+spec:
+  config: |
+    {
+      "cniVersion": "1.0.0",
+      "name": "red3",
+      "type": "bridge",
+      "bridge": "lab-lan",
+      "vlan": 30,
+      "preserveDefaultVlan": false,
+      "isGateway": false,
+      "ipMasq": false,
+      "ipam": { "type": "static" },
+      "capabilities": { "ips": true }
+    }
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: red4
+  namespace: lab3103
+  annotations:
+    descripcion: "RED 4 (RD), VLAN 40: 10.0.4.0/24"
+spec:
+  config: |
+    {
+      "cniVersion": "1.0.0",
+      "name": "red4",
+      "type": "bridge",
+      "bridge": "lab-lan",
+      "vlan": 40,
+      "preserveDefaultVlan": false,
+      "isGateway": false,
+      "ipMasq": false,
+      "ipam": { "type": "static" },
+      "capabilities": { "ips": true }
+    }

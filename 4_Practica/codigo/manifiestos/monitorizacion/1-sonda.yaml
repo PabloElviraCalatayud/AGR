@@ -1,0 +1,84 @@
+# 1-sonda.yaml - Sonda de la red: Prometheus blackbox exporter dentro del laboratorio.
+#
+# El pod "sonda" se conecta a la RED 1 (10.0.1.20) como un PC más, así que sus
+# sondas recorren los mismos caminos que el tráfico de los usuarios. Prometheus,
+# en la red del clúster, le pide cada pocos segundos una sonda a un destino
+# (/probe?target=...&module=...) y guarda el resultado:
+#   - icmp: ping a cada una de las 16 direcciones del laboratorio;
+#   - web:  petición HTTP al servidor (código 200 y tiempos de cada fase).
+# El contenedor de inicio "rutas" añade las rutas hacia el laboratorio por RC
+# (las rutas son del pod, así que valen para el contenedor de la sonda).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sonda
+  namespace: lab3103
+data:
+  blackbox.yml: |
+    modules:
+      icmp:
+        prober: icmp
+        timeout: 2s
+        icmp:
+          preferred_ip_protocol: ip4
+      web:
+        prober: http
+        timeout: 5s
+        http:
+          preferred_ip_protocol: ip4
+          valid_status_codes: [200]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sonda
+  namespace: lab3103
+  labels:
+    app: monitorizacion
+    rol: sonda
+  annotations:
+    k8s.v1.cni.cncf.io/networks: |
+      [
+        {"name": "red1", "interface": "red1", "ips": ["10.0.1.20/24"]}
+      ]
+spec:
+  terminationGracePeriodSeconds: 3
+  initContainers:
+    - name: rutas
+      image: nicolaka/netshoot:v0.17
+      command: ["sh", "-c", "ip route replace 10.0.0.0/14 via 10.0.1.1 dev red1 &&
+                ip route replace 10.100.0.0/24 via 10.0.1.1 dev red1"]
+      securityContext:
+        capabilities:
+          add: ["NET_ADMIN"]
+  containers:
+    - name: blackbox
+      image: prom/blackbox-exporter:v0.30.0
+      args: ["--config.file=/etc/blackbox/blackbox.yml"]
+      ports:
+        - containerPort: 9115
+      # el ping necesita sockets "raw"
+      securityContext:
+        runAsUser: 0
+        capabilities:
+          add: ["NET_RAW"]
+      readinessProbe:
+        httpGet: {path: /-/healthy, port: 9115}
+        periodSeconds: 3
+      volumeMounts:
+        - {name: config, mountPath: /etc/blackbox}
+  volumes:
+    - name: config
+      configMap:
+        name: sonda
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sonda
+  namespace: lab3103
+spec:
+  selector:
+    rol: sonda
+  ports:
+    - port: 9115

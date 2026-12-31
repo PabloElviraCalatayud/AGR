@@ -1,0 +1,60 @@
+# 04-servidor.yaml - Servidor web del laboratorio (SSR-master-server).
+#
+# En Docker la imagen del servidor se construía con un Dockerfile. Aquí no hace
+# falta construir ni subir imágenes al clúster: el pod prepara la aplicación al
+# arrancar con dos contenedores de inicio que comparten el volumen "app":
+#   1. descargar: git clone del servidor;
+#   2. dependencias: npm install.
+# Después arranca el contenedor web (node app.js, puerto 3000). Antes añade la
+# ruta hacia el laboratorio a través de RA; la ruta por defecto sigue siendo la
+# del clúster, por la que entran kubectl port-forward y la sonda de disponibilidad.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: srv
+  namespace: lab3103
+  labels:
+    app: lab3103
+    rol: servidor
+  annotations:
+    k8s.v1.cni.cncf.io/networks: |
+      [
+        {"name": "srv", "interface": "srv", "ips": ["10.100.0.11/24"]}
+      ]
+spec:
+  terminationGracePeriodSeconds: 3
+  initContainers:
+    - name: descargar
+      image: alpine/git:latest
+      command: ["git", "clone", "--depth", "1",
+                "https://github.com/gisai/SSR-master-server.git", "/app"]
+      volumeMounts:
+        - {name: app, mountPath: /app}
+    - name: dependencias
+      image: node:22-alpine
+      workingDir: /app
+      command: ["npm", "install", "--omit=dev", "--no-audit", "--no-fund"]
+      volumeMounts:
+        - {name: app, mountPath: /app}
+  containers:
+    - name: web
+      image: node:22-alpine
+      workingDir: /app
+      # "node app.js" y no "npm start": app.js ya abre el puerto 3000 y bin/www
+      # (npm start) lo intenta abrir otra vez (EADDRINUSE)
+      command: ["sh", "-c", "mkdir -p public/logs &&
+                ip route replace 10.0.0.0/14 via 10.100.0.1 dev srv &&
+                exec node app.js"]
+      ports:
+        - containerPort: 3000
+      securityContext:
+        capabilities:
+          add: ["NET_ADMIN"]
+      readinessProbe:
+        httpGet: {path: /, port: 3000}
+        periodSeconds: 3
+      volumeMounts:
+        - {name: app, mountPath: /app}
+  volumes:
+    - name: app
+      emptyDir: {}

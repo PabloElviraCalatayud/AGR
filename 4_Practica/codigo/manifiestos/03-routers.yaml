@@ -1,0 +1,273 @@
+# 03-routers.yaml - Los cuatro routers del laboratorio (FRR).
+#
+# ConfigMap "frr": el arranque común y la configuración de FRR de cada router.
+# Pod por router con dos contenedores que comparten la red del pod:
+#   - frr: FRR v8.4.1 (la misma imagen que en Docker), privilegiado para
+#     activar el reenvío de paquetes en el pod;
+#   - herramientas: nicolaka/netshoot (tcpdump, traceroute, curl...) para
+#     observar el tráfico de las interfaces del router.
+# Las interfaces del laboratorio las añade Multus según la anotación
+# k8s.v1.cni.cncf.io/networks: red (NAD), nombre de la interfaz en el pod y
+# dirección. eth0 sigue siendo la red del clúster.
+#
+# Rutas: en Docker RB, RC y RD tenían ruta por defecto. Aquí cada pod conserva
+# la ruta por defecto de eth0 (la del clúster), y una ruta por defecto de FRR no
+# podría sustituirla. Por eso las rutas son a las redes del laboratorio:
+# 10.0.0.0/14 agrupa RED 1-4 (10.0.1-4.0/24) y los enlaces (10.1-3.0.0/30), y
+# 10.100.0.0/24 es la red de servidores.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frr
+  namespace: lab3103
+data:
+  vtysh.conf: |
+    service integrated-vtysh-config
+  arranque.sh: |
+    #!/bin/sh
+    # Arranque de un router. Multus ya ha creado sus interfaces del laboratorio
+    # cuando arranca el contenedor (privilegiado: puede cambiar /proc/sys del pod).
+    # 1. Reenvío de paquetes y sin filtro de camino inverso.
+    sysctl -qw net.ipv4.ip_forward=1
+    for f in /proc/sys/net/ipv4/conf/*/rp_filter; do echo 0 > "$f"; done
+    # 2. FRR (watchfrr, zebra y staticd) en segundo plano. Su registro sale por la
+    #    salida estándar del contenedor: kubectl logs <router> -c frr
+    /usr/lib/frr/docker-start &
+    FRR=$!
+    for i in $(seq 1 30); do
+        vtysh -c "show version" >/dev/null 2>&1 && break
+        sleep 1
+    done
+    # 3. Aplica /etc/frr/frr.conf (rutas estáticas) y se queda con FRR
+    vtysh -b
+    wait $FRR
+  ra.conf: |
+    ! frr.conf de RA - rutas estáticas del laboratorio 3103 en Kubernetes
+    ! RA: todo lo que está por debajo de RB (redes y enlaces 10.0.0.0/14)
+    frr defaults traditional
+    hostname ra
+    service integrated-vtysh-config
+    log stdout informational
+    log timestamp precision 3
+    !
+    ip route 10.0.0.0/14 10.1.0.2
+    !
+    line vty
+    !
+  rb.conf: |
+    ! frr.conf de RB - rutas estáticas del laboratorio 3103 en Kubernetes
+    ! RB: cada red hacia su router; el resto de 10.0.0.0/14 no existe (reject)
+    frr defaults traditional
+    hostname rb
+    service integrated-vtysh-config
+    log stdout informational
+    log timestamp precision 3
+    !
+    ip route 10.100.0.0/24 10.1.0.1
+    ip route 10.0.1.0/24 10.2.0.2
+    ip route 10.0.2.0/24 10.2.0.2
+    ip route 10.0.3.0/24 10.3.0.2
+    ip route 10.0.4.0/24 10.3.0.2
+    ip route 10.0.0.0/14 reject
+    !
+    line vty
+    !
+  rc.conf: |
+    ! frr.conf de RC - rutas estáticas del laboratorio 3103 en Kubernetes
+    ! RC: el resto del laboratorio a través de RB
+    frr defaults traditional
+    hostname rc
+    service integrated-vtysh-config
+    log stdout informational
+    log timestamp precision 3
+    !
+    ip route 10.0.0.0/14 10.2.0.1
+    ip route 10.100.0.0/24 10.2.0.1
+    !
+    line vty
+    !
+  rd.conf: |
+    ! frr.conf de RD - rutas estáticas del laboratorio 3103 en Kubernetes
+    ! RD: el resto del laboratorio a través de RB
+    frr defaults traditional
+    hostname rd
+    service integrated-vtysh-config
+    log stdout informational
+    log timestamp precision 3
+    !
+    ip route 10.0.0.0/14 10.3.0.1
+    ip route 10.100.0.0/24 10.3.0.1
+    !
+    line vty
+    !
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ra
+  namespace: lab3103
+  labels:
+    app: lab3103
+    rol: router
+  annotations:
+    k8s.v1.cni.cncf.io/networks: |
+      [
+        {"name": "srv", "interface": "srv", "ips": ["10.100.0.1/24"]},
+        {"name": "ab", "interface": "ab", "ips": ["10.1.0.1/30"]}
+      ]
+spec:
+  terminationGracePeriodSeconds: 3
+  containers:
+    - name: frr
+      image: frrouting/frr:v8.4.1
+      command: ["/sbin/tini", "--", "/bin/sh", "/arranque/arranque.sh"]
+      securityContext:
+        privileged: true
+      # listo cuando FRR ha instalado sus rutas estáticas en el kernel
+      readinessProbe:
+        exec:
+          command: ["sh", "-c", "ip route | grep -qE 'proto (196|static)'"]
+        periodSeconds: 3
+      volumeMounts:
+        - {name: frr, mountPath: /etc/frr/frr.conf, subPath: ra.conf}
+        - {name: frr, mountPath: /etc/frr/vtysh.conf, subPath: vtysh.conf}
+        - {name: frr, mountPath: /arranque/arranque.sh, subPath: arranque.sh}
+    - name: herramientas
+      image: nicolaka/netshoot:v0.17
+      command: ["sleep", "infinity"]
+      securityContext:
+        capabilities:
+          add: ["NET_ADMIN", "NET_RAW"]
+  volumes:
+    - name: frr
+      configMap:
+        name: frr
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rb
+  namespace: lab3103
+  labels:
+    app: lab3103
+    rol: router
+  annotations:
+    k8s.v1.cni.cncf.io/networks: |
+      [
+        {"name": "ab", "interface": "ab", "ips": ["10.1.0.2/30"]},
+        {"name": "bc", "interface": "bc", "ips": ["10.2.0.1/30"]},
+        {"name": "bd", "interface": "bd", "ips": ["10.3.0.1/30"]}
+      ]
+spec:
+  terminationGracePeriodSeconds: 3
+  containers:
+    - name: frr
+      image: frrouting/frr:v8.4.1
+      command: ["/sbin/tini", "--", "/bin/sh", "/arranque/arranque.sh"]
+      securityContext:
+        privileged: true
+      # listo cuando FRR ha instalado sus rutas estáticas en el kernel
+      readinessProbe:
+        exec:
+          command: ["sh", "-c", "ip route | grep -qE 'proto (196|static)'"]
+        periodSeconds: 3
+      volumeMounts:
+        - {name: frr, mountPath: /etc/frr/frr.conf, subPath: rb.conf}
+        - {name: frr, mountPath: /etc/frr/vtysh.conf, subPath: vtysh.conf}
+        - {name: frr, mountPath: /arranque/arranque.sh, subPath: arranque.sh}
+    - name: herramientas
+      image: nicolaka/netshoot:v0.17
+      command: ["sleep", "infinity"]
+      securityContext:
+        capabilities:
+          add: ["NET_ADMIN", "NET_RAW"]
+  volumes:
+    - name: frr
+      configMap:
+        name: frr
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rc
+  namespace: lab3103
+  labels:
+    app: lab3103
+    rol: router
+  annotations:
+    k8s.v1.cni.cncf.io/networks: |
+      [
+        {"name": "bc", "interface": "bc", "ips": ["10.2.0.2/30"]},
+        {"name": "red1", "interface": "red1", "ips": ["10.0.1.1/24"]},
+        {"name": "red2", "interface": "red2", "ips": ["10.0.2.1/24"]}
+      ]
+spec:
+  terminationGracePeriodSeconds: 3
+  containers:
+    - name: frr
+      image: frrouting/frr:v8.4.1
+      command: ["/sbin/tini", "--", "/bin/sh", "/arranque/arranque.sh"]
+      securityContext:
+        privileged: true
+      # listo cuando FRR ha instalado sus rutas estáticas en el kernel
+      readinessProbe:
+        exec:
+          command: ["sh", "-c", "ip route | grep -qE 'proto (196|static)'"]
+        periodSeconds: 3
+      volumeMounts:
+        - {name: frr, mountPath: /etc/frr/frr.conf, subPath: rc.conf}
+        - {name: frr, mountPath: /etc/frr/vtysh.conf, subPath: vtysh.conf}
+        - {name: frr, mountPath: /arranque/arranque.sh, subPath: arranque.sh}
+    - name: herramientas
+      image: nicolaka/netshoot:v0.17
+      command: ["sleep", "infinity"]
+      securityContext:
+        capabilities:
+          add: ["NET_ADMIN", "NET_RAW"]
+  volumes:
+    - name: frr
+      configMap:
+        name: frr
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rd
+  namespace: lab3103
+  labels:
+    app: lab3103
+    rol: router
+  annotations:
+    k8s.v1.cni.cncf.io/networks: |
+      [
+        {"name": "bd", "interface": "bd", "ips": ["10.3.0.2/30"]},
+        {"name": "red3", "interface": "red3", "ips": ["10.0.3.1/24"]},
+        {"name": "red4", "interface": "red4", "ips": ["10.0.4.1/24"]}
+      ]
+spec:
+  terminationGracePeriodSeconds: 3
+  containers:
+    - name: frr
+      image: frrouting/frr:v8.4.1
+      command: ["/sbin/tini", "--", "/bin/sh", "/arranque/arranque.sh"]
+      securityContext:
+        privileged: true
+      # listo cuando FRR ha instalado sus rutas estáticas en el kernel
+      readinessProbe:
+        exec:
+          command: ["sh", "-c", "ip route | grep -qE 'proto (196|static)'"]
+        periodSeconds: 3
+      volumeMounts:
+        - {name: frr, mountPath: /etc/frr/frr.conf, subPath: rd.conf}
+        - {name: frr, mountPath: /etc/frr/vtysh.conf, subPath: vtysh.conf}
+        - {name: frr, mountPath: /arranque/arranque.sh, subPath: arranque.sh}
+    - name: herramientas
+      image: nicolaka/netshoot:v0.17
+      command: ["sleep", "infinity"]
+      securityContext:
+        capabilities:
+          add: ["NET_ADMIN", "NET_RAW"]
+  volumes:
+    - name: frr
+      configMap:
+        name: frr

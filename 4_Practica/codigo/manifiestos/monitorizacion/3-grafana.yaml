@@ -1,0 +1,488 @@
+# 3-grafana.yaml - Grafana con el origen de datos y el panel ya preparados.
+#
+# Al arrancar, Grafana lee de /etc/grafana/provisioning:
+#   - datasources: Prometheus (servicio "prometheus", puerto 9090);
+#   - dashboards: carpeta /var/lib/grafana/dashboards con el panel
+#     "Laboratorio 3103" (lab3103.json), que es además la página de inicio.
+# Acceso: ./despliegue.sh monitorizacion -> http://localhost:3001
+# (sin usuario para ver los paneles; para editarlos admin / agr).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana
+  namespace: lab3103
+data:
+  origen-datos.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus:9090
+        isDefault: true
+        jsonData:
+          timeInterval: 5s
+  paneles.yaml: |
+    apiVersion: 1
+    providers:
+      - name: lab3103
+        folder: AGR
+        type: file
+        options:
+          path: /var/lib/grafana/dashboards
+  lab3103.json: |
+    {
+      "uid": "lab3103",
+      "title": "Laboratorio 3103",
+      "tags": [
+        "agr",
+        "practica4"
+      ],
+      "timezone": "browser",
+      "refresh": "5s",
+      "schemaVersion": 39,
+      "version": 1,
+      "editable": true,
+      "time": {
+        "from": "now-5m",
+        "to": "now"
+      },
+      "panels": [
+        {
+          "id": 1,
+          "title": "Direcciones que responden (de 16)",
+          "type": "stat",
+          "datasource": {
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "uid": "prometheus"
+              },
+              "expr": "sum(probe_success{job=\"icmp\"})",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 16,
+              "unit": "none",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  },
+                  {
+                    "color": "green",
+                    "value": 16
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          }
+        },
+        {
+          "id": 2,
+          "title": "Servidor web (desde la RED 1)",
+          "type": "stat",
+          "datasource": {
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 6,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "uid": "prometheus"
+              },
+              "expr": "probe_success{job=\"web\"}",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Caído"
+                    },
+                    "1": {
+                      "text": "Disponible"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          }
+        },
+        {
+          "id": 3,
+          "title": "Código HTTP del servidor",
+          "type": "stat",
+          "datasource": {
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "uid": "prometheus"
+              },
+              "expr": "probe_http_status_code{job=\"web\"}",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 200
+                  },
+                  {
+                    "color": "red",
+                    "value": 300
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "colorMode": "value",
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          }
+        },
+        {
+          "id": 4,
+          "title": "Tiempo de respuesta del servidor web",
+          "type": "stat",
+          "datasource": {
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 18,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "uid": "prometheus"
+              },
+              "expr": "probe_duration_seconds{job=\"web\"}",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "decimals": 3,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.5
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "colorMode": "value",
+            "graphMode": "area",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          }
+        },
+        {
+          "id": 5,
+          "title": "Alcance de cada dirección del laboratorio (ping desde la RED 1)",
+          "type": "state-timeline",
+          "datasource": {
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 5,
+            "w": 24,
+            "h": 11
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "uid": "prometheus"
+              },
+              "expr": "probe_success{job=\"icmp\"}",
+              "legendFormat": "{{equipo}} {{red}} {{instance}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "no responde",
+                      "color": "red"
+                    },
+                    "1": {
+                      "text": "responde",
+                      "color": "green"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "showValue": "never",
+            "mergeValues": true,
+            "rowHeight": 0.85,
+            "legend": {
+              "showLegend": false
+            }
+          }
+        },
+        {
+          "id": 6,
+          "title": "Tiempo de ida y vuelta del ping por destino",
+          "type": "timeseries",
+          "datasource": {
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 16,
+            "w": 12,
+            "h": 9
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "uid": "prometheus"
+              },
+              "expr": "probe_icmp_duration_seconds{job=\"icmp\", phase=\"rtt\"}",
+              "legendFormat": "{{equipo}} {{instance}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 1
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "mean"
+              ]
+            }
+          }
+        },
+        {
+          "id": 7,
+          "title": "Fases de la petición HTTP al servidor",
+          "type": "timeseries",
+          "datasource": {
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 16,
+            "w": 12,
+            "h": 9
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "uid": "prometheus"
+              },
+              "expr": "probe_http_duration_seconds{job=\"web\"}",
+              "legendFormat": "{{phase}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "stacking": {
+                  "mode": "normal"
+                },
+                "fillOpacity": 40
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            }
+          }
+        }
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: lab3103
+  labels:
+    app: monitorizacion
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      rol: grafana
+  template:
+    metadata:
+      labels:
+        app: monitorizacion
+        rol: grafana
+    spec:
+      containers:
+        - name: grafana
+          image: grafana/grafana:13.4.1
+          env:
+            - {name: GF_SECURITY_ADMIN_PASSWORD, value: agr}
+            - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "true"}
+            - {name: GF_AUTH_ANONYMOUS_ORG_ROLE, value: Viewer}
+            - {name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /var/lib/grafana/dashboards/lab3103.json}
+            - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
+            - {name: GF_NEWS_NEWS_FEED_ENABLED, value: "false"}
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet: {path: /api/health, port: 3000}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: config, mountPath: /etc/grafana/provisioning/datasources/origen-datos.yaml, subPath: origen-datos.yaml}
+            - {name: config, mountPath: /etc/grafana/provisioning/dashboards/paneles.yaml, subPath: paneles.yaml}
+            - {name: config, mountPath: /var/lib/grafana/dashboards/lab3103.json, subPath: lab3103.json}
+      volumes:
+        - name: config
+          configMap:
+            name: grafana
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: lab3103
+spec:
+  selector:
+    rol: grafana
+  ports:
+    - port: 3000
