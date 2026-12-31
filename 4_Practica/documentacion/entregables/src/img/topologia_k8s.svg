@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 790" width="900" height="790" font-family="DejaVu Sans, Arial, sans-serif">
+  <style>
+    .lnk { stroke: #2a6496; stroke-width: 2.2; fill: none; }
+    .box { fill: #ffffff; stroke: #2a6496; stroke-width: 1.8; rx: 8; }
+    .rtr { fill: #e9f0f6; }
+    .srv { fill: #eef6ea; stroke: #3b7a2a; }
+    .pc  { fill: #fff7e8; stroke: #b07a12; }
+    .mon { fill: #f3ecf8; stroke: #6b3d8f; }
+    .sw  { fill: #f2f2f2; stroke: #666; stroke-width: 1.8; rx: 6; }
+    .t1 { font-size: 14px; font-weight: bold; text-anchor: middle; fill: #1d1d1f; }
+    .t2 { font-size: 11.5px; text-anchor: middle; fill: #333; }
+    .net { font-size: 11.5px; font-weight: bold; fill: #2a6496; }
+    .itf { font-size: 10.5px; fill: #8a3b12; }
+    .vl  { font-size: 10.5px; font-weight: bold; fill: #555; }
+  </style>
+  <text x="450" y="22" text-anchor="middle" font-size="17" font-weight="bold">Laboratorio 3103 en Kubernetes: pods y redes de Multus</text>
+
+  <!-- enlaces -->
+  <line class="lnk" x1="450" y1="90" x2="450" y2="175"/>
+  <line class="lnk" x1="450" y1="225" x2="450" y2="315"/>
+  <line class="lnk" x1="410" y1="365" x2="320" y2="455"/>
+  <line class="lnk" x1="490" y1="365" x2="580" y2="455"/>
+  <line class="lnk" x1="255" y1="505" x2="255" y2="570"/>
+  <line class="lnk" x1="345" y1="505" x2="345" y2="570"/>
+  <line class="lnk" x1="605" y1="505" x2="605" y2="570"/>
+  <line class="lnk" x1="695" y1="505" x2="695" y2="570"/>
+  <line class="lnk" x1="110" y1="610" x2="110" y2="665"/>
+  <line class="lnk" x1="240" y1="610" x2="240" y2="665"/>
+  <line class="lnk" x1="400" y1="610" x2="400" y2="665"/>
+  <line class="lnk" x1="590" y1="610" x2="590" y2="665"/>
+  <line class="lnk" x1="770" y1="610" x2="770" y2="665"/>
+  <line x1="50" y1="90" x2="50" y2="570" stroke="#6b3d8f" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <line x1="50" y1="610" x2="50" y2="665" stroke="#6b3d8f" stroke-width="1.6" stroke-dasharray="6 4"/>
+
+  <!-- redes: NAD · puente del nodo · subred -->
+  <text class="net" x="460" y="128">NAD srv · lab-srv · 10.100.0.0/24</text>
+  <text class="net" x="460" y="275">NAD ab · lab-ab · 10.1.0.0/30</text>
+  <text class="net" x="200" y="410">NAD bc · lab-bc ·</text>
+  <text class="net" x="225" y="424">10.2.0.0/30</text>
+  <text class="net" x="560" y="410">NAD bd · lab-bd · 10.3.0.0/30</text>
+  <text class="net" x="130" y="540">red1 · 10.0.1.0/24</text>
+  <text class="net" x="352" y="540">red2 · 10.0.2.0/24</text>
+  <text class="net" x="480" y="540">red3 · 10.0.3.0/24</text>
+  <text class="net" x="702" y="540">red4 · 10.0.4.0/24</text>
+  <text x="63" y="430" font-size="11" fill="#6b3d8f" transform="rotate(-90 63 430)">sondas: Prometheus → sonda (red del clúster)</text>
+
+  <!-- interfaces de cada pod: nombre (= NAD) y dirección -->
+  <text class="itf" x="372" y="170">srv .1</text>
+  <text class="itf" x="372" y="240">ab .1</text>
+  <text class="itf" x="372" y="308">ab .2</text>
+  <text class="itf" x="345" y="382">bc .1</text>
+  <text class="itf" x="512" y="382">bd .1</text>
+  <text class="itf" x="330" y="450">bc .2</text>
+  <text class="itf" x="535" y="450">bd .2</text>
+  <text class="itf" x="208" y="520">red1 .1</text>
+  <text class="itf" x="351" y="520">red2 .1</text>
+  <text class="itf" x="558" y="520">red3 .1</text>
+  <text class="itf" x="701" y="520">red4 .1</text>
+  <text class="itf" x="372" y="105">srv .11</text>
+
+  <!-- switch con VLAN -->
+  <rect class="sw" x="20" y="570" width="860" height="40"/>
+  <text x="450" y="595" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#333">lab-lan: puente del nodo con filtrado de VLAN (el «switch con VLAN» del plano)</text>
+  <text class="vl" x="117" y="630">VLAN 10</text>
+  <text class="vl" x="247" y="630">VLAN 10</text>
+  <text class="vl" x="407" y="630">VLAN 20</text>
+  <text class="vl" x="597" y="630">VLAN 30</text>
+  <text class="vl" x="777" y="630">VLAN 40</text>
+  <text class="vl" x="202" y="562">VLAN 10</text>
+  <text class="vl" x="352" y="562">VLAN 20</text>
+  <text class="vl" x="552" y="562">VLAN 30</text>
+  <text class="vl" x="702" y="562">VLAN 40</text>
+
+  <!-- nodos -->
+  <rect class="box mon" x="40" y="40" width="250" height="50"/>
+  <text class="t1" x="165" y="60">Prometheus + Grafana</text>
+  <text class="t2" x="165" y="78">red del clúster · Grafana en :3001</text>
+
+  <rect class="box srv" x="365" y="40" width="170" height="50"/>
+  <text class="t1" x="450" y="60">SRV (pod srv)</text>
+  <text class="t2" x="450" y="78">10.100.0.11 · Node.js :3000</text>
+
+  <rect class="box rtr" x="375" y="175" width="150" height="50"/>
+  <text class="t1" x="450" y="195">RA (pod ra)</text>
+  <text class="t2" x="450" y="213">FRR 8.4 + netshoot</text>
+
+  <rect class="box rtr" x="375" y="315" width="150" height="50"/>
+  <text class="t1" x="450" y="335">RB (pod rb)</text>
+  <text class="t2" x="450" y="353">FRR 8.4 + netshoot</text>
+
+  <rect class="box rtr" x="225" y="455" width="150" height="50"/>
+  <text class="t1" x="300" y="475">RC (pod rc)</text>
+  <text class="t2" x="300" y="493">FRR 8.4 + netshoot</text>
+
+  <rect class="box rtr" x="575" y="455" width="150" height="50"/>
+  <text class="t1" x="650" y="475">RD (pod rd)</text>
+  <text class="t2" x="650" y="493">FRR 8.4 + netshoot</text>
+
+  <rect class="box mon" x="20" y="665" width="130" height="50"/>
+  <text class="t1" x="85" y="685">Sonda</text>
+  <text class="t2" x="85" y="703">10.0.1.20 · :9115</text>
+
+  <rect class="box pc" x="170" y="665" width="140" height="50"/>
+  <text class="t1" x="240" y="685">PC1 (RED 1)</text>
+  <text class="t2" x="240" y="703">10.0.1.10 vía .1</text>
+
+  <rect class="box pc" x="330" y="665" width="140" height="50"/>
+  <text class="t1" x="400" y="685">PC2 (RED 2)</text>
+  <text class="t2" x="400" y="703">10.0.2.10 vía .1</text>
+
+  <rect class="box pc" x="520" y="665" width="140" height="50"/>
+  <text class="t1" x="590" y="685">PC3 (RED 3)</text>
+  <text class="t2" x="590" y="703">10.0.3.10 vía .1</text>
+
+  <rect class="box pc" x="700" y="665" width="140" height="50"/>
+  <text class="t1" x="770" y="685">PC4 (RED 4)</text>
+  <text class="t2" x="770" y="703">10.0.4.10 vía .1</text>
+
+  <text x="450" y="748" text-anchor="middle" font-size="11.5" fill="#555">Cada red es una NetworkAttachmentDefinition (plugin bridge, IPAM static); el puente no tiene dirección,</text>
+  <text x="450" y="765" text-anchor="middle" font-size="11.5" fill="#555">así que los enlaces vuelven a ser /30. Todos los pods conservan eth0 en la red del clúster (kindnet).</text>
+</svg>

@@ -21,6 +21,14 @@ data:
         metrics_path: /probe
         params:
           module: [icmp]
+        # cada dirección pasa a ser el parámetro target de /probe en la sonda
+        relabel_configs: &sonda
+          - source_labels: [__address__]
+            target_label: __param_target
+          - source_labels: [__param_target]
+            target_label: instance
+          - target_label: __address__
+            replacement: sonda:9115
         static_configs:
                 - targets: ["10.100.0.1"]
                   labels: {equipo: ra, red: srv}
@@ -54,13 +62,6 @@ data:
                   labels: {equipo: pc3, red: red3}
                 - targets: ["10.0.4.10"]
                   labels: {equipo: pc4, red: red4}
-        relabel_configs: &sonda
-          - source_labels: [__address__]
-            target_label: __param_target
-          - source_labels: [__param_target]
-            target_label: instance
-          - target_label: __address__
-            replacement: sonda:9115
       # servicio web del servidor
       - job_name: web
         metrics_path: /probe

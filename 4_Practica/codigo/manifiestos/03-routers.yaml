@@ -101,6 +101,7 @@ data:
     line vty
     !
 ---
+# Router RA
 apiVersion: v1
 kind: Pod
 metadata:
@@ -143,6 +144,7 @@ spec:
       configMap:
         name: frr
 ---
+# Router RB
 apiVersion: v1
 kind: Pod
 metadata:
@@ -186,6 +188,7 @@ spec:
       configMap:
         name: frr
 ---
+# Router RC
 apiVersion: v1
 kind: Pod
 metadata:
@@ -229,6 +232,7 @@ spec:
       configMap:
         name: frr
 ---
+# Router RD
 apiVersion: v1
 kind: Pod
 metadata:

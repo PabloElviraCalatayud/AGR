@@ -1,0 +1,53 @@
+CÓMO EJECUTAR LA PRÁCTICA 4
+===========================
+
+Red del laboratorio 3103 en Kubernetes (minikube, perfil p4) con Multus.
+La explicación está en memoria.pdf.
+
+Requisitos: Docker (su usuario en el grupo docker), kubectl, minikube y curl.
+El clúster de la práctica 4 (perfil p4) es independiente del de la práctica 3
+(perfil minikube): pueden existir los dos, pero no hace falta tener arrancado
+el de la práctica 3.
+
+
+DESPLIEGUE
+----------
+    cd 4_Practica/codigo
+    ./despliegue.sh preparar           minikube (containerd + kindnet), plugins CNI y Multus
+    ./despliegue.sh crear              redes (NAD) y pods del laboratorio
+    ./despliegue.sh estado             pods y direcciones de cada red
+    ./despliegue.sh probar -i informe.txt     plan de validación (46 pruebas; 47 con monitorización)
+    ./despliegue.sh consola rb         vtysh en un router (sh en srv y en los PC)
+    ./despliegue.sh monitorizacion     sonda, Prometheus y Grafana -> http://localhost:3001
+    ./despliegue.sh destruir           borra el laboratorio (espacio de nombres lab3103)
+    ./despliegue.sh borrar-cluster     borra el clúster p4
+
+Servidor web desde el anfitrión:
+    kubectl --context p4 -n lab3103 port-forward pod/srv 8080:3000
+    http://localhost:8080
+
+Caída de un enlace (con la monitorización abierta en otra terminal):
+    ./despliegue.sh enlace rb bd down
+    ./despliegue.sh enlace rb bd up
+
+
+CAPTURAS DE LA MEMORIA
+----------------------
+La memoria lleva imágenes provisionales en documentacion/capturas/. Sustituya
+cada una por su captura, con el mismo nombre, y regenere la memoria con
+documentacion/build_pdf.sh. En este orden:
+
+    k8s_preparar.png          final de ./despliegue.sh preparar y
+                              kubectl --context p4 -n kube-system get pods -l app=multus -o wide
+    k8s_crear_estado.png      final de ./despliegue.sh crear (pods y redes de cada pod)
+    k8s_nad.png               kubectl -n lab3103 get network-attachment-definitions
+                              kubectl -n lab3103 exec rb -c herramientas -- ip -br addr
+    k8s_vlan.png              minikube -p p4 ssh -- bridge vlan show
+    k8s_traceroute_tcpdump.png   (antes de desplegar la monitorización)
+                              terminal 1: kubectl -n lab3103 exec rb -c herramientas -- tcpdump -ni bd host 10.0.4.10
+                              terminal 2: kubectl -n lab3103 exec pc4 -- traceroute -n 10.100.0.11
+    k8s_web.png               port-forward de arriba y navegador en http://localhost:8080
+    k8s_grafana.png           ./despliegue.sh monitorizacion y navegador en http://localhost:3001
+    k8s_probar.png            ./despliegue.sh probar -i informe.txt (con la monitorización: 47/47)
+    k8s_grafana_caida.png     ./despliegue.sh enlace rb bd down, esperar 15 s y capturar el panel;
+                              después ./despliegue.sh enlace rb bd up

@@ -5,6 +5,7 @@
 # laboratorio (10.0.0.0/14 y la red de servidores) por su router; su ruta por
 # defecto sigue siendo la del clúster.
 ---
+# PC1 en la RED 1
 apiVersion: v1
 kind: Pod
 metadata:
@@ -31,6 +32,7 @@ spec:
         capabilities:
           add: ["NET_ADMIN", "NET_RAW"]
 ---
+# PC2 en la RED 2
 apiVersion: v1
 kind: Pod
 metadata:
@@ -57,6 +59,7 @@ spec:
         capabilities:
           add: ["NET_ADMIN", "NET_RAW"]
 ---
+# PC3 en la RED 3
 apiVersion: v1
 kind: Pod
 metadata:
@@ -83,6 +86,7 @@ spec:
         capabilities:
           add: ["NET_ADMIN", "NET_RAW"]
 ---
+# PC4 en la RED 4
 apiVersion: v1
 kind: Pod
 metadata:

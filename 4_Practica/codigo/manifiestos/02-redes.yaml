@@ -14,6 +14,7 @@
 # el nodo (isGateway false) ni hace NAT (ipMasq false): el tráfico entre redes lo
 # encaminan los routers.
 ---
+# Red srv: red de servidores
 apiVersion: k8s.cni.cncf.io/v1
 kind: NetworkAttachmentDefinition
 metadata:
@@ -34,6 +35,7 @@ spec:
       "capabilities": { "ips": true }
     }
 ---
+# Red ab: enlace RA-RB
 apiVersion: k8s.cni.cncf.io/v1
 kind: NetworkAttachmentDefinition
 metadata:
@@ -54,6 +56,7 @@ spec:
       "capabilities": { "ips": true }
     }
 ---
+# Red bc: enlace RB-RC
 apiVersion: k8s.cni.cncf.io/v1
 kind: NetworkAttachmentDefinition
 metadata:
@@ -74,6 +77,7 @@ spec:
       "capabilities": { "ips": true }
     }
 ---
+# Red bd: enlace RB-RD
 apiVersion: k8s.cni.cncf.io/v1
 kind: NetworkAttachmentDefinition
 metadata:
@@ -94,6 +98,7 @@ spec:
       "capabilities": { "ips": true }
     }
 ---
+# Red red1: RED 1, VLAN 10
 apiVersion: k8s.cni.cncf.io/v1
 kind: NetworkAttachmentDefinition
 metadata:
@@ -116,6 +121,7 @@ spec:
       "capabilities": { "ips": true }
     }
 ---
+# Red red2: RED 2, VLAN 20
 apiVersion: k8s.cni.cncf.io/v1
 kind: NetworkAttachmentDefinition
 metadata:
@@ -138,6 +144,7 @@ spec:
       "capabilities": { "ips": true }
     }
 ---
+# Red red3: RED 3, VLAN 30
 apiVersion: k8s.cni.cncf.io/v1
 kind: NetworkAttachmentDefinition
 metadata:
@@ -160,6 +167,7 @@ spec:
       "capabilities": { "ips": true }
     }
 ---
+# Red red4: RED 4, VLAN 40
 apiVersion: k8s.cni.cncf.io/v1
 kind: NetworkAttachmentDefinition
 metadata:
