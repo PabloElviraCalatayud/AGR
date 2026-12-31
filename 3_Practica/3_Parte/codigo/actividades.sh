@@ -110,20 +110,25 @@ actividad3() {
     pausa
 }
 
+imagen_web() { kubectl get deployment web -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'; }
+
 actividad4() {
     titulo "4. Deployment con 3 réplicas y actualización a python:3.6-alpine"
+    ejecutar cat 4-deployment-v1.yaml
     ejecutar kubectl apply -f 4-deployment-v1.yaml
     ejecutar kubectl rollout status deployment/web --timeout=180s
-    ejecutar kubectl get pods -l app=web
+    ejecutar kubectl get deployment,rs,pods -l app=web
     pausa
     ejecutar diff 4-deployment-v1.yaml 4-deployment-v2.yaml
     ejecutar kubectl apply -f 4-deployment-v2.yaml
-    echo "   (30 s para que arranquen los pods nuevos)"; sleep 30
-    ejecutar kubectl rollout status deployment/web --timeout=5s
+    echo "   La actualización es gradual (RollingUpdate): rollout status la sigue paso a paso"
+    ejecutar kubectl rollout status deployment/web --timeout=300s
     ejecutar kubectl get rs -l app=web
     ejecutar kubectl get pods -l app=web
     echo -e "\n\033[1;32m\$ kubectl describe deployment web | sed -n '/^Events/,\$p'\033[0m"
     kubectl describe deployment web | sed -n '/^Events/,$p'
+    echo -e "\n   Registro de uno de los pods nuevos (el servidor web de python):"
+    ejecutar kubectl logs deployment/web
     pausa
 }
 
@@ -131,13 +136,17 @@ actividad5() {
     titulo "5. Actualización a python:3.7-alpine, historial y vuelta a la versión 1"
     ejecutar diff 4-deployment-v2.yaml 5-deployment-v3.yaml
     ejecutar kubectl apply -f 5-deployment-v3.yaml
-    echo "   (20 s para que arranquen los pods nuevos)"; sleep 20
+    ejecutar kubectl rollout status deployment/web --timeout=300s
     ejecutar kubectl get pods -l app=web
     ejecutar kubectl rollout history deployment/web
+    ejecutar kubectl rollout history deployment/web --revision=2
     pausa
+    echo "   Vuelta a la versión 1 sin tocar el manifiesto: rollout undo"
     ejecutar kubectl rollout undo deployment/web --to-revision=1
-    ejecutar kubectl rollout status deployment/web --timeout=180s
-    ejecutar kubectl get pods -l app=web
+    ejecutar kubectl rollout status deployment/web --timeout=300s
+    ejecutar kubectl get rs,pods -l app=web
+    echo -e "\n\033[1;32m\$ kubectl get deployment web -o jsonpath='{...image}'\033[0m"
+    imagen_web
     ejecutar kubectl rollout history deployment/web
     pausa
 }

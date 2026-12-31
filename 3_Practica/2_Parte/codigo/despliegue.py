@@ -65,8 +65,13 @@ PASARELA_ANFITRION = "10.200.0.1"  # RA
 
 # Contenedor -> (rol, {red: IP}, puerta de enlace o rutas estáticas de FRR)
 CONTENEDORES = {
+    # RA es el borde del laboratorio: rutas concretas hacia RB, sin ruta por
+    # defecto (con una por defecto hacia RB, como RB tiene la suya hacia RA, un
+    # destino de fuera del laboratorio rebotaría entre los dos hasta agotar el TTL)
     "ra": ("router", {"srv": "10.100.0.1", "ab": "10.1.0.1", "prof": "10.200.0.1"},
-           [("0.0.0.0/0", "10.1.0.2")]),
+           [("10.0.1.0/24", "10.1.0.2"), ("10.0.2.0/24", "10.1.0.2"),
+            ("10.0.3.0/24", "10.1.0.2"), ("10.0.4.0/24", "10.1.0.2"),
+            ("10.2.0.0/29", "10.1.0.2"), ("10.3.0.0/29", "10.1.0.2")]),
     "rb": ("router", {"ab": "10.1.0.2", "bc": "10.2.0.1", "bd": "10.3.0.1"},
            [("0.0.0.0/0", "10.1.0.1"),
             ("10.0.1.0/24", "10.2.0.2"), ("10.0.2.0/24", "10.2.0.2"),
@@ -82,6 +87,8 @@ CONTENEDORES = {
     "pc4": ("pc", {"red4": "10.0.4.10"}, "10.0.4.1"),
 }
 WEB = "http://10.100.0.11:3000/"
+BRIDGE_NF = Path("/proc/sys/net/bridge/bridge-nf-call-iptables")
+BRIDGE_NF_ORIGINAL = AQUI / ".bridge-nf-original"   # sólo con Docker 28.0 y 28.1
 TODAS_LAS_IPS = [ip for _, ips, _ in CONTENEDORES.values() for ip in ips.values()] + [ANFITRION]
 
 log = logging.getLogger("despliegue")
@@ -285,6 +292,11 @@ def generar_compose():
             # sin dirección del anfitrión en las redes del laboratorio (Docker >= 25;
             # en versiones anteriores la quita el script tras arrancar)
             opciones["com.docker.network.bridge.inhibit_ipv4"] = "true"
+        # Docker >= 28 descarta los paquetes dirigidos a un contenedor que no
+        # llegan por la red de ese contenedor (reglas en la tabla raw). Aquí los
+        # routers reenvían precisamente esos paquetes (p. ej. a 10.2.0.1 de RB
+        # por el enlace RA-RB): se desactiva esa protección en estas redes.
+        opciones["com.docker.network.bridge.gateway_mode_ipv4"] = "nat-unprotected"
         redes[red] = {"name": f"{PROYECTO}-{red}", "driver": "bridge",
                       "driver_opts": opciones,
                       "ipam": {"config": [{"subnet": subred, "gateway": anfitrion}]},
@@ -330,12 +342,18 @@ def cmd_generar(args=None):
 # Anfitrión (PC Profesor)
 # --------------------------------------------------------------------------
 def comprobar_anfitrion():
-    """La red del PC Profesor no puede estar ya en uso (p. ej. por la práctica 2)."""
+    """Las redes del laboratorio no pueden estar ya en uso en el anfitrión."""
     for linea in sh(["ip", "-o", "-4", "addr"], capture=True).stdout.splitlines():
         campos = linea.split()
         if f"{ANFITRION}/" in linea and campos[1] != puente("prof"):
             sys.exit(f"{ANFITRION} ya está en {campos[1]} (¿red de la práctica 2?). "
-                     "Elimínela antes: cd parte2 && sudo ./despliegue.py destruir")
+                     "Elimínela antes: cd 2_Practica/2_Parte/codigo && sudo ./despliegue.py destruir")
+    # LXC (parte 1) usa 10.0.3.0/24 en lxcbr0, la misma subred que la RED 3: la
+    # ruta del laboratorio sustituiría a la de LXC y la de LXC taparía la RED 3
+    rutas = sh(["ip", "-o", "-4", "route", "show", REDES["red3"][0]], capture=True).stdout
+    if " dev lxcbr0 " in rutas:
+        sys.exit("LXC (parte 1) usa 10.0.3.0/24, la subred de la RED 3. Destruya los "
+                 "contenedores y pare su red antes: sudo systemctl stop lxc-net")
 
 
 def configurar_anfitrion():
@@ -351,11 +369,16 @@ def configurar_anfitrion():
             log.info("quitada %s de %s", anfitrion, puente(red))
         sh(["ip", "route", "replace", subred, "via", PASARELA_ANFITRION])
         log.info("ruta %-14s via %s", subred, PASARELA_ANFITRION)
-    # Que el cortafuegos del anfitrión no filtre el tráfico entre contenedores
-    # de una misma red (lo encaminan los routers, no el anfitrión)
-    p = Path("/proc/sys/net/bridge/bridge-nf-call-iptables")
-    if p.exists():
-        p.write_text("0\n")
+    # Docker 28.0 y 28.1 ponen las reglas raw pero no admiten nat-unprotected:
+    # sólo entonces se deja que el tráfico de los puentes no pase por iptables
+    # (y se restaura al destruir)
+    raw = sh(["iptables", "-t", "raw", "-S", "PREROUTING"], check=False, capture=True).stdout
+    if any(f"! -i {puente(r)} " in raw for r in REDES) and BRIDGE_NF.exists():
+        if not BRIDGE_NF_ORIGINAL.exists():
+            BRIDGE_NF_ORIGINAL.write_text(BRIDGE_NF.read_text())
+        BRIDGE_NF.write_text("0\n")
+        log.warning("Docker filtra el tráfico entre redes de los routers y no admite "
+                    "nat-unprotected: bridge-nf-call-iptables=0 hasta destruir")
 
 
 def limpiar_anfitrion():
@@ -363,6 +386,9 @@ def limpiar_anfitrion():
         if red != "prof":
             sh(["ip", "route", "del", subred, "via", PASARELA_ANFITRION],
                check=False, capture=True)
+    if BRIDGE_NF_ORIGINAL.exists():
+        BRIDGE_NF.write_text(BRIDGE_NF_ORIGINAL.read_text())
+        BRIDGE_NF_ORIGINAL.unlink()
 
 
 # --------------------------------------------------------------------------
@@ -391,8 +417,8 @@ def esperar(timeout):
     while pendientes and time.time() < fin:
         for c in sorted(pendientes):
             rol = CONTENEDORES[c][0]
-            if rol == "router":
-                ok = dexec(c, "ip route | grep -q '^default'").returncode == 0
+            if rol == "router":     # FRR ha instalado sus rutas estáticas en el kernel
+                ok = dexec(c, "ip route | grep -qE 'proto (196|static)'").returncode == 0
             elif rol == "servidor":
                 ok = dexec(c, "wget -q -O /dev/null -T 3 http://127.0.0.1:3000/").returncode == 0
             else:
@@ -494,13 +520,19 @@ def cmd_probar(args):
                + (f", fallan: {' '.join(fallan)}" if fallan else ""),
                ok == str(len(TODAS_LAS_IPS)) and web == "200")
 
-    print("\n4) Tablas de rutas de los routers (FRR)")
+    print("\n4) Destino de fuera del laboratorio: sin bucle de encaminamiento")
+    r = dexec("pc1", "traceroute -n -w 1 -q 1 -m 6 8.8.8.8")
+    saltos = [l.split()[1] for l in r.stdout.splitlines()[1:] if len(l.split()) > 1]
+    anotar("pc1", "traceroute 8.8.8.8: RA responde 'red inalcanzable' (sin bucle)",
+           "10.1.0.1" in saltos and saltos.count("10.1.0.1") == 1, r.stdout)
+
+    print("\n5) Tablas de rutas de los routers (FRR)")
     for c, (rol, _, _) in CONTENEDORES.items():
         if rol == "router":
             r = dexec(c, "vtysh -c 'show ip route' | grep -E '^[CS]'")
             anotar(c, "show ip route", r.returncode == 0 and "S>*" in r.stdout, r.stdout)
 
-    print("\n5) fluentd: datos de FRR guardados en logs/frr/")
+    print("\n6) fluentd: datos de FRR guardados en logs/frr/")
     time.sleep(6)                                  # fluentd escribe cada 5 s
     for c, (rol, _, _) in CONTENEDORES.items():
         if rol == "router":

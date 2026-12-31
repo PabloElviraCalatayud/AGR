@@ -263,6 +263,7 @@ networks:
     driver_opts:
       com.docker.network.bridge.name: dk-srv
       com.docker.network.bridge.inhibit_ipv4: 'true'
+      com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected
     ipam:
       config:
       - subnet: 10.100.0.0/24
@@ -274,6 +275,7 @@ networks:
     driver: bridge
     driver_opts:
       com.docker.network.bridge.name: dk-prof
+      com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected
     ipam:
       config:
       - subnet: 10.200.0.0/30
@@ -286,6 +288,7 @@ networks:
     driver_opts:
       com.docker.network.bridge.name: dk-ab
       com.docker.network.bridge.inhibit_ipv4: 'true'
+      com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected
     ipam:
       config:
       - subnet: 10.1.0.0/29
@@ -298,6 +301,7 @@ networks:
     driver_opts:
       com.docker.network.bridge.name: dk-bc
       com.docker.network.bridge.inhibit_ipv4: 'true'
+      com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected
     ipam:
       config:
       - subnet: 10.2.0.0/29
@@ -310,6 +314,7 @@ networks:
     driver_opts:
       com.docker.network.bridge.name: dk-bd
       com.docker.network.bridge.inhibit_ipv4: 'true'
+      com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected
     ipam:
       config:
       - subnet: 10.3.0.0/29
@@ -322,6 +327,7 @@ networks:
     driver_opts:
       com.docker.network.bridge.name: dk-red1
       com.docker.network.bridge.inhibit_ipv4: 'true'
+      com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected
     ipam:
       config:
       - subnet: 10.0.1.0/24
@@ -334,6 +340,7 @@ networks:
     driver_opts:
       com.docker.network.bridge.name: dk-red2
       com.docker.network.bridge.inhibit_ipv4: 'true'
+      com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected
     ipam:
       config:
       - subnet: 10.0.2.0/24
@@ -346,6 +353,7 @@ networks:
     driver_opts:
       com.docker.network.bridge.name: dk-red3
       com.docker.network.bridge.inhibit_ipv4: 'true'
+      com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected
     ipam:
       config:
       - subnet: 10.0.3.0/24
@@ -358,6 +366,7 @@ networks:
     driver_opts:
       com.docker.network.bridge.name: dk-red4
       com.docker.network.bridge.inhibit_ipv4: 'true'
+      com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected
     ipam:
       config:
       - subnet: 10.0.4.0/24

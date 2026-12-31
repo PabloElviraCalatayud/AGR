@@ -22,3 +22,8 @@ spec:
       containers:
         - name: web
           image: python:3.7-alpine
+          # la imagen de python sólo trae el intérprete, que sin terminal termina
+          # al momento: el contenedor sirve una web en el 80, como nginx
+          command: ["python", "-u", "-m", "http.server", "80"]
+          ports:
+            - containerPort: 80
