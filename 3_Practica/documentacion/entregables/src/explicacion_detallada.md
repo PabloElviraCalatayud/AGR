@@ -2864,7 +2864,7 @@ $ minikube delete                       # opcional: borra el clúster
 | Docker: servidor web desde el anfitrión | `3_Practica/2_Parte/documentacion/capturas/docker_web.png` |
 | Docker: informe completo de las pruebas | `3_Practica/2_Parte/documentacion/salidas/pruebas_docker.txt` |
 | Docker: registros de FRR guardados por fluentd | `3_Practica/2_Parte/documentacion/salidas/logs_fluentd_ra.txt` |
-| Kubernetes: actividades 1 a 5 | `3_Practica/3_Parte/documentacion/capturas/k8s_*.png` (recortadas en `recortes/`) |
+| Kubernetes: actividades 1 a 3 y primera prueba de la actividad 4 | `3_Practica/3_Parte/documentacion/capturas/` y `recortes/` |
 | Kubernetes: actividades 4 y 5 con los manifiestos definitivos | `3_Practica/documentacion/capturas_memoria/k8s_4_actualizacion.png`, `k8s_5_historial.png` y `k8s_5_rollback.png` |
 | Kubernetes: salida de la actividad 1 | `3_Practica/3_Parte/documentacion/salidas/k8s_actividad1.txt` |
 
