@@ -66,7 +66,7 @@ sudo ./desplegar_lxc.sh crear -n 3
 Al terminar, el script muestra los contenedores en marcha con su dirección en
 la red de LXC, y el balanceador escucha en el puerto 80 (izquierda). Desde el
 navegador del anfitrión accedemos al servidor web de la primera instancia, en
-`http://10.0.3.126:3000/` (derecha):
+`http://10.0.3.229:3000/` (derecha):
 
 ![](3_Practica/1_Parte/documentacion/capturas/lxc_estado.png){width="50%"} ![](3_Practica/1_Parte/documentacion/capturas/lxc_web.png){width="48%"}
 

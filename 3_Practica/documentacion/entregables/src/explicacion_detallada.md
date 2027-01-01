@@ -313,7 +313,7 @@ las reparte entre las instancias. Añade a cada respuesta la cabecera
 reparto.
 
 Una petición al balanceador sigue este camino: el navegador del anfitrión
-pide `http://10.0.3.129/`. El paquete sale por `lxcbr0`, porque el anfitrión
+pide `http://10.0.3.208/`. El paquete sale por `lxcbr0`, porque el anfitrión
 tiene la dirección 10.0.3.1 en esa red, y llega a `lb`. nginx elige una
 instancia y abre otra conexión a `10.0.3.x:3000`. La respuesta vuelve al
 anfitrión por el mismo camino, con la cabecera añadida.
@@ -717,7 +717,7 @@ uno:
 ![](3_Practica/1_Parte/documentacion/capturas/lxc_estado.png){width="85%"}
 
 Desde el navegador del anfitrión se accede a la primera instancia, en
-`http://10.0.3.126:3000/`:
+`http://10.0.3.229:3000/`:
 
 ![](3_Practica/1_Parte/documentacion/capturas/lxc_web.png){width="85%"}
 
@@ -729,7 +729,7 @@ $ sudo lxc-attach -n web1 -- systemctl status ssr-server # estado del servicio
 $ sudo lxc-attach -n web1 -- journalctl -u ssr-server -n 20   # salida del servidor
 $ sudo lxc-attach -n web1 -- ss -ltnp                    # puertos en escucha (node en 3000)
 $ sudo lxc-attach -n web1                                # shell dentro del contenedor
-$ curl -sI http://10.0.3.129/ | grep -i x-instancia      # instancia que atiende
+$ curl -sI http://10.0.3.208/ | grep -i x-instancia      # instancia que atiende
 $ cat /var/lib/lxc/web1/config                           # configuración del contenedor
 $ ip addr show lxcbr0                                    # el puente de LXC (10.0.3.1)
 $ ip route show 10.0.3.0/24                              # ruta de la red de LXC por lxcbr0
