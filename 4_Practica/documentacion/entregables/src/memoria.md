@@ -115,11 +115,13 @@ comparten puente pero no se ven a nivel 2. El IPAM `static` [4] con la
 capacidad `ips` toma la dirección de la anotación de cada pod. Ninguna red hace
 NAT (`ipMasq: false`): el tráfico entre redes lo encaminan los routers.
 
-Al probarlo encontramos un problema: Kubernetes necesita `br_netfilter`, así
-que las tramas que cruzan los puentes pasan por la cadena FORWARD de iptables
-del nodo y, si su política es DROP, ni siquiera dos vecinos de un mismo enlace
-se ven. Por eso el script añade en el nodo la regla `iptables -I FORWARD -i
-lab-+ -j ACCEPT` antes de crear el laboratorio.
+Al probarlo encontramos un problema: minikube arranca el nodo con
+`br_netfilter` activo, así que los paquetes IP que cruzan los puentes pasan por
+el cortafuegos del nodo (reglas de kube-proxy, kindnet y Docker), que los
+descarta. La resolución ARP funcionaba, pero ni dos vecinos de un mismo enlace
+se veían. Como kindnet no usa puentes (encamina cada pod por su interfaz), el
+script pone `bridge-nf-call-iptables` a 0 en el nodo antes de crear y de probar
+el laboratorio.
 
 ## Routers
 

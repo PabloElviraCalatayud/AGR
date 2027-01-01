@@ -45,13 +45,15 @@ TODAS=$(for p in $ROUTERS srv $PCS; do for par in ${IPS[$p]}; do echo -n "${par#
 contenedor() { case $1 in r?) echo frr ;; srv) echo web ;; *) echo pc ;; esac; }
 
 # Los puentes de las NAD (lab-*) están en el nodo de minikube. Con br_netfilter
-# (que Kubernetes necesita) las tramas que los cruzan pasan por la cadena FORWARD
-# de iptables del nodo; si su política es DROP (la deja así Docker, por ejemplo)
-# ni siquiera dos vecinos del mismo enlace se ven. Se comprueba antes de crear el
-# laboratorio porque la regla no sobrevive a un reinicio del nodo.
+# activo (bridge-nf-call-iptables = 1, como lo deja minikube al arrancar), los
+# paquetes IP que cruzan un puente pasan por el cortafuegos del nodo (reglas de
+# kube-proxy, kindnet y Docker), que los descarta: ni dos vecinos de un enlace se
+# ven, aunque la resolución ARP sí funciona. kindnet no usa puentes (encamina cada pod por su
+# veth), así que basta con que los puentes no pasen por el cortafuegos. Se aplica
+# antes de crear y de probar porque no sobrevive a un reinicio del nodo.
 permitir_puentes() {
-    minikube -p "$PERFIL" ssh -- "sudo iptables -C FORWARD -i lab-+ -j ACCEPT 2>/dev/null ||
-        sudo iptables -I FORWARD -i lab-+ -j ACCEPT" || error "no se ha podido añadir la regla en el nodo"
+    minikube -p "$PERFIL" ssh -- "echo 0 | sudo tee /proc/sys/net/bridge/bridge-nf-call-iptables >/dev/null" ||
+        error "no se ha podido cambiar bridge-nf-call-iptables en el nodo"
 }
 
 # ---------------------------------------------------------------------------
@@ -74,7 +76,7 @@ preparar() {
         error "no se han podido descargar los plugins CNI"
     minikube -p "$PERFIL" cp "$tgz" "$PERFIL:/tmp/cni-plugins.tgz" >/dev/null
     minikube -p "$PERFIL" ssh -- sudo tar -xzf /tmp/cni-plugins.tgz -C /opt/cni/bin ./bridge ./static
-    info "Cadena FORWARD del nodo: aceptar el tráfico de los puentes lab-*"
+    info "Puentes lab-* del nodo fuera del cortafuegos (bridge-nf-call-iptables = 0)"
     permitir_puentes
     info "Multus (manifiestos/00-multus.yaml)"
     kubectl --context "$PERFIL" apply -f manifiestos/00-multus.yaml
@@ -132,6 +134,7 @@ probar() {
     local informe="" ok=0 total=0 salida
     [ "${1:-}" = "-i" ] && informe=${2:?falta el fichero del informe}
     local tmp; tmp=$(mktemp)
+    permitir_puentes
     anotar() {   # resultado (0 = bien), origen, descripción, [detalle]
         total=$((total + 1))
         if [ "$1" -eq 0 ]; then ok=$((ok + 1)); echo -e "  \033[32mOK   \033[0m $2  $3"; echo "[OK]    $2  $3" >> "$tmp"
