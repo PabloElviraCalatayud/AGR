@@ -42,7 +42,10 @@ documentacion/build_pdf.sh. En este orden:
     k8s_crear_estado.png      final de ./despliegue.sh crear (pods y redes de cada pod)
     k8s_nad.png               kubectl -n lab3103 get network-attachment-definitions
                               kubectl -n lab3103 exec rb -c herramientas -- ip -br addr
-    k8s_vlan.png              minikube -p p4 ssh -- bridge vlan show
+    k8s_vlan.png              kubectl debug node/p4 -it --image=nicolaka/netshoot:v0.17 -- bridge vlan show
+                              (el nodo no trae la orden bridge; el pod de depuración
+                              usa la red del nodo). Después, borre el pod node-debugger-p4-... que
+                              muestra kubectl get pods (kubectl delete pod <nombre>)
     k8s_traceroute_tcpdump.png   (antes de desplegar la monitorización)
                               terminal 1: kubectl -n lab3103 exec rb -c herramientas -- tcpdump -ni bd host 10.0.4.10
                               terminal 2: kubectl -n lab3103 exec pc4 -- traceroute -n 10.100.0.11
